@@ -28,6 +28,7 @@ const ShopDetail = lazy(() => import('./ShopDetail.jsx'));
 const ManageBaskets = lazy(() => import('./ManageBaskets.jsx'));
 const SharedBasketView = lazy(() => import('./SharedBasketView.jsx'));
 const PosBillView = lazy(() => import('./PosBillView.jsx'));
+const AboutPage = lazy(() => import('./AboutPage.jsx'));
 import BasketDrawer from './components/BasketDrawer.jsx';
 import ShopWelcomeModal from './components/ui/ShopWelcomeModal.jsx';
 import { triggerShopWelcome } from './utils/shopWelcome.js';
@@ -371,6 +372,7 @@ export default function App() {
       else if (hash === "#success") setCurrentView("success");
       else if (hash === "#nearby") setCurrentView("nearby");
       else if (hash === "#baskets") setCurrentView("baskets");
+      else if (hash === "#about") setCurrentView("about");
       else if (hash.startsWith("#/bill/")) {
         const [billPart, queryPart] = hash.replace("#/bill/", "").split("?");
         if (queryPart) {
@@ -766,6 +768,19 @@ export default function App() {
           <Header user={loggedInUser} onUserUpdate={handleUserUpdate} />
           <Nearby user={loggedInUser} onSelectShop={(shop) => setViewingShop(shop)} />
         </div>
+      );
+    }
+    if (currentView === "about") {
+      return (
+        <CrashCatcher>
+          <AboutPage onBack={() => {
+            if (window.history.length > 1) {
+              window.history.back();
+            } else {
+              window.location.hash = "";
+            }
+          }} />
+        </CrashCatcher>
       );
     }
 

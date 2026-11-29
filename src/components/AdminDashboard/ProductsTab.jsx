@@ -219,16 +219,16 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
             </h4>
             <p style={{ margin: 0, fontSize: '0.85rem', color: '#64748b' }}>Upload hundreds of master products at once. Ensure columns match the database schema.</p>
           </div>
-          
+
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            <input 
-              type="file" 
-              accept=".csv" 
-              onChange={(e) => setFile(e.target.files[0])} 
+            <input
+              type="file"
+              accept=".csv"
+              onChange={(e) => setFile(e.target.files[0])}
               style={{ padding: '8px', backgroundColor: 'white', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '0.85rem' }}
             />
-            <button 
-              onClick={handleBulkUpload} 
+            <button
+              onClick={handleBulkUpload}
               disabled={uploading}
               style={{ backgroundColor: uploading ? '#94a3b8' : '#0f172a', color: 'white', border: 'none', padding: '10px 16px', borderRadius: '8px', cursor: uploading ? 'not-allowed' : 'pointer', fontWeight: 'bold', transition: '0.2s' }}>
               {uploading ? '⏳ Uploading...' : '🚀 Upload CSV'}
@@ -242,77 +242,77 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
           {editingProductId ? "✏️ Edit Product in Catalog" : "Add New Product to Master Catalog"}
         </h3>
         {editingProductId && (
-          <button 
+          <button
             type="button"
             disabled={isSavingProduct}
-            onClick={cancelEdit} 
-            style={{ 
-              backgroundColor: isSavingProduct ? '#94a3b8' : '#ef4444', 
-              color: 'white', 
-              border: 'none', 
-              padding: '8px 16px', 
-              borderRadius: '8px', 
-              cursor: isSavingProduct ? 'not-allowed' : 'pointer', 
-              fontWeight: 'bold' 
+            onClick={cancelEdit}
+            style={{
+              backgroundColor: isSavingProduct ? '#94a3b8' : '#ef4444',
+              color: 'white',
+              border: 'none',
+              padding: '8px 16px',
+              borderRadius: '8px',
+              cursor: isSavingProduct ? 'not-allowed' : 'pointer',
+              fontWeight: 'bold'
             }}
           >
             Cancel Edit
           </button>
         )}
       </div>
-      
+
       <form onSubmit={handleProductSubmit} style={{ backgroundColor: 'white', padding: '25px', borderRadius: '12px', boxShadow: '0 4px 6px rgba(0,0,0,0.05)', marginBottom: '30px', border: editingProductId ? '2px solid #3b82f6' : 'none' }}>
-        
+
         {/* SECTION 1: Basic Info */}
         <h4 style={{ color: '#10b981', marginTop: 0, borderBottom: '1px solid #e2e8f0', paddingBottom: '10px' }}>1. Basic Information</h4>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '15px', marginBottom: '20px' }}>
-          <input required type="text" placeholder="Product Name (e.g., Maggi Masala)" value={form.name || ""} onChange={e => setForm({...form, name: e.target.value})} style={inputStyle} />
-          <input required type="text" placeholder="Brand (e.g., Nestle)" value={form.brand || ""} onChange={e => setForm({...form, brand: e.target.value})} style={inputStyle} />
-          <select required value={form.category || ""} onChange={e => setForm({...form, category: e.target.value})} style={inputStyle}>
+          <input required type="text" placeholder="Product Name (e.g., Maggi Masala)" value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} style={inputStyle} />
+          <input required type="text" placeholder="Brand (e.g., Nestle)" value={form.brand || ""} onChange={e => setForm({ ...form, brand: e.target.value })} style={inputStyle} />
+          <select required value={form.category || ""} onChange={e => setForm({ ...form, category: e.target.value })} style={inputStyle}>
             <option value="">Select Category</option>
             {CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}
           </select>
-          <input type="text" placeholder="Sub Category (e.g., Noodles, Biscuits)" value={form.subCategory || ""} onChange={e => setForm({...form, subCategory: e.target.value})} style={inputStyle} />
-          <input type="text" placeholder="Barcode (e.g., 8901030...)" value={form.barcode || ""} onChange={e => setForm({...form, barcode: e.target.value})} style={inputStyle} />
-          <input required type="number" placeholder="MRP (₹)" value={form.mrp || ""} onChange={e => setForm({...form, mrp: e.target.value})} style={inputStyle} />
-          <input required type="text" placeholder="Unit/Quantity (e.g., 70g)" value={form.qnty || ""} onChange={e => setForm({...form, qnty: e.target.value})} style={inputStyle} />
-          <input type="text" placeholder="Image URL (Optional)" value={form.image || ""} onChange={e => setForm({...form, image: e.target.value})} style={inputStyle} />
-          <input type="text" placeholder="Emoji Fallback (e.g., 🍜)" value={form.emoji || ""} onChange={e => setForm({...form, emoji: e.target.value})} style={inputStyle} />
-          <input type="text" placeholder="Search Tags (comma separated)" value={form.searchTags || ""} onChange={e => setForm({...form, searchTags: e.target.value})} style={inputStyle} />
+          <input type="text" placeholder="Sub Category (e.g., Noodles, Biscuits)" value={form.subCategory || ""} onChange={e => setForm({ ...form, subCategory: e.target.value })} style={inputStyle} />
+          <input type="text" placeholder="Barcode (e.g., 8901030...)" value={form.barcode || ""} onChange={e => setForm({ ...form, barcode: e.target.value })} style={inputStyle} />
+          <input required type="number" placeholder="MRP (₹)" value={form.mrp || ""} onChange={e => setForm({ ...form, mrp: e.target.value })} style={inputStyle} />
+          <input required type="text" placeholder="Unit/Quantity (e.g., 70g)" value={form.qnty || ""} onChange={e => setForm({ ...form, qnty: e.target.value })} style={inputStyle} />
+          <input type="text" placeholder="Image URL (Optional)" value={form.image || ""} onChange={e => setForm({ ...form, image: e.target.value })} style={inputStyle} />
+          <input type="text" placeholder="Emoji Fallback (e.g., 🍜)" value={form.emoji || ""} onChange={e => setForm({ ...form, emoji: e.target.value })} style={inputStyle} />
+          <input type="text" placeholder="Search Tags (comma separated)" value={form.searchTags || ""} onChange={e => setForm({ ...form, searchTags: e.target.value })} style={inputStyle} />
         </div>
 
         {/* SECTION 2: Premium Details */}
         <h4 style={{ color: '#10b981', marginTop: '20px', borderBottom: '1px solid #e2e8f0', paddingBottom: '10px' }}>2. Product Details</h4>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '15px', marginBottom: '20px' }}>
-          <textarea placeholder="Detailed Description (What is it, how to use it...)" value={form.description || ""} onChange={e => setForm({...form, description: e.target.value})} style={{ ...inputStyle, minHeight: '80px', resize: 'vertical' }} />
-          <input type="text" placeholder="Manufacturer Info (Company Name & Address)" value={form.manufacturer || ""} onChange={e => setForm({...form, manufacturer: e.target.value})} style={inputStyle} />
+          <textarea placeholder="Detailed Description (What is it, how to use it...)" value={form.description || ""} onChange={e => setForm({ ...form, description: e.target.value })} style={{ ...inputStyle, minHeight: '80px', resize: 'vertical' }} />
+          <input type="text" placeholder="Manufacturer Info (Company Name & Address)" value={form.manufacturer || ""} onChange={e => setForm({ ...form, manufacturer: e.target.value })} style={inputStyle} />
         </div>
 
         {/* SECTION 3: Nutritional Info */}
         <h4 style={{ color: '#10b981', marginTop: '20px', borderBottom: '1px solid #e2e8f0', paddingBottom: '10px' }}>3. Nutritional Info (Per 100g)</h4>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '15px', marginBottom: '25px' }}>
-          <input type="text" placeholder="Energy (e.g., 350 kcal)" value={form.energy || ""} onChange={e => setForm({...form, energy: e.target.value})} style={inputStyle} />
-          <input type="text" placeholder="Protein (e.g., 8.5g)" value={form.protein || ""} onChange={e => setForm({...form, protein: e.target.value})} style={inputStyle} />
-          <input type="text" placeholder="Carbs (e.g., 55g)" value={form.carbs || ""} onChange={e => setForm({...form, carbs: e.target.value})} style={inputStyle} />
-          <input type="text" placeholder="Total Sugar (e.g., 22g)" value={form.sugar || ""} onChange={e => setForm({...form, sugar: e.target.value})} style={inputStyle} />
-          <input type="text" placeholder="Fat (e.g., 11g)" value={form.fat || ""} onChange={e => setForm({...form, fat: e.target.value})} style={inputStyle} />
+          <input type="text" placeholder="Energy (e.g., 350 kcal)" value={form.energy || ""} onChange={e => setForm({ ...form, energy: e.target.value })} style={inputStyle} />
+          <input type="text" placeholder="Protein (e.g., 8.5g)" value={form.protein || ""} onChange={e => setForm({ ...form, protein: e.target.value })} style={inputStyle} />
+          <input type="text" placeholder="Carbs (e.g., 55g)" value={form.carbs || ""} onChange={e => setForm({ ...form, carbs: e.target.value })} style={inputStyle} />
+          <input type="text" placeholder="Total Sugar (e.g., 22g)" value={form.sugar || ""} onChange={e => setForm({ ...form, sugar: e.target.value })} style={inputStyle} />
+          <input type="text" placeholder="Fat (e.g., 11g)" value={form.fat || ""} onChange={e => setForm({ ...form, fat: e.target.value })} style={inputStyle} />
         </div>
 
         {/* 👇 SECTION 4: THE NEW PRO FEATURES 👇 */}
         <h4 style={{ color: '#3b82f6', marginTop: '20px', borderBottom: '1px solid #e2e8f0', paddingBottom: '10px' }}>🌟 4. Pro Features (Variants & Cross-Selling)</h4>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '15px', marginBottom: '25px' }}>
-          
+
           {/* Item Group ID for Variants */}
           <div>
             <label style={{ display: 'block', marginBottom: '5px', fontSize: '0.85rem', fontWeight: 'bold', color: '#475569' }}>Item Group ID (For Sizes)</label>
-            <input type="text" placeholder="e.g., COKE_ORIGINAL" value={form.itemGroupId || ""} onChange={e => setForm({...form, itemGroupId: e.target.value})} style={inputStyle} />
+            <input type="text" placeholder="e.g., COKE_ORIGINAL" value={form.itemGroupId || ""} onChange={e => setForm({ ...form, itemGroupId: e.target.value })} style={inputStyle} />
             <span style={{ fontSize: '0.7rem', color: '#64748b' }}>Give exact same ID to different sizes (250ml, 750ml) to group them.</span>
           </div>
 
           {/* Related Products (Cross-Sell) */}
           <div>
             <label style={{ display: 'block', marginBottom: '5px', fontSize: '0.85rem', fontWeight: 'bold', color: '#475569' }}>Frequently Bought Together</label>
-            <select multiple value={form.relatedProducts || []} onChange={(e) => handleMultiSelect(e, 'relatedProducts')} style={{...inputStyle, height: '100px'}}>
+            <select multiple value={form.relatedProducts || []} onChange={(e) => handleMultiSelect(e, 'relatedProducts')} style={{ ...inputStyle, height: '100px' }}>
               {selectableProducts.map(p => (
                 <option key={p._id} value={p._id}>{p.name} ({p.qnty})</option>
               ))}
@@ -323,7 +323,7 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
           {/* Substitutes */}
           <div>
             <label style={{ display: 'block', marginBottom: '5px', fontSize: '0.85rem', fontWeight: 'bold', color: '#475569' }}>Out of Stock Substitutes</label>
-            <select multiple value={form.substitutes || []} onChange={(e) => handleMultiSelect(e, 'substitutes')} style={{...inputStyle, height: '100px'}}>
+            <select multiple value={form.substitutes || []} onChange={(e) => handleMultiSelect(e, 'substitutes')} style={{ ...inputStyle, height: '100px' }}>
               {selectableProducts.map(p => (
                 <option key={p._id} value={p._id}>{p.name} ({p.qnty})</option>
               ))}
@@ -333,18 +333,18 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
 
         </div>
 
-        <button 
-          type="submit" 
+        <button
+          type="submit"
           disabled={isSavingProduct}
-          style={{ 
-            width: '100%', 
-            padding: '12px', 
-            backgroundColor: isSavingProduct ? '#94a3b8' : (editingProductId ? '#3b82f6' : '#10b981'), 
-            color: 'white', 
-            border: 'none', 
-            borderRadius: '8px', 
-            fontWeight: 'bold', 
-            fontSize: '1.1rem', 
+          style={{
+            width: '100%',
+            padding: '12px',
+            backgroundColor: isSavingProduct ? '#94a3b8' : (editingProductId ? '#3b82f6' : '#10b981'),
+            color: 'white',
+            border: 'none',
+            borderRadius: '8px',
+            fontWeight: 'bold',
+            fontSize: '1.1rem',
             cursor: isSavingProduct ? 'not-allowed' : 'pointer',
             display: 'flex',
             alignItems: 'center',
@@ -403,7 +403,7 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
                 <span style={{ fontWeight: 'bold', color: '#10b981' }}>₹{p.mrp}</span>
                 <span style={{ fontSize: '0.75rem', backgroundColor: '#f1f5f9', padding: '4px 8px', borderRadius: '4px', color: '#475569' }}>{p.category}</span>
               </div>
-              
+
               {/* Pro Feature Badges for Admin View */}
               {(p.itemGroupId || p.relatedProducts?.length > 0 || p.substitutes?.length > 0) && (
                 <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginBottom: '10px' }}>
@@ -413,17 +413,17 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
                 </div>
               )}
             </div>
-            
+
             <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
-              <button 
+              <button
                 type="button"
-                onClick={() => startEditingProduct(p)} 
+                onClick={() => startEditingProduct(p)}
                 style={{ flex: 1, padding: '8px', backgroundColor: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.85rem', cursor: 'pointer' }}>
                 ✏️ Edit
               </button>
-              <button 
+              <button
                 type="button"
-                onClick={() => handleOpenVariantModal(p)} 
+                onClick={() => handleOpenVariantModal(p)}
                 style={{ flex: 1.3, padding: '8px', backgroundColor: '#f0fdf4', color: '#166534', border: '1px solid #bbf7d0', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.85rem', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '4px' }}>
                 ⚖️ Add Variant
               </button>
@@ -456,7 +456,7 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
 
       {/* ⚖️ CREATE PRODUCT VARIANT MODAL */}
       {variantModalProduct && (
-        <div 
+        <div
           onClick={() => !isSubmittingVariant && setVariantModalProduct(null)}
           style={{
             position: 'fixed',
@@ -470,7 +470,7 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
             padding: '16px'
           }}
         >
-          <div 
+          <div
             onClick={e => e.stopPropagation()}
             style={{
               backgroundColor: 'white',
@@ -491,7 +491,7 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
                 </h3>
                 <span style={{ fontSize: '0.78rem', color: '#64748b' }}>Add different weight, size or pack to Master Catalog</span>
               </div>
-              <button 
+              <button
                 type="button"
                 disabled={isSubmittingVariant}
                 onClick={() => setVariantModalProduct(null)}
@@ -530,8 +530,8 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 'bold', color: '#334155', marginBottom: '6px' }}>
                   New Pack Size / Weight <span style={{ color: '#ef4444' }}>*</span>
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   required
                   placeholder="e.g. 250g, 500g, 1kg, 200ml, 1L, 5L"
                   value={variantForm.qnty}
@@ -569,7 +569,7 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
                   <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 'bold', color: '#334155', marginBottom: '6px' }}>
                     MRP (₹) <span style={{ color: '#ef4444' }}>*</span>
                   </label>
-                  <input 
+                  <input
                     type="number"
                     required
                     min="1"
@@ -584,7 +584,7 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
                   <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 'bold', color: '#334155', marginBottom: '6px' }}>
                     Barcode (Optional)
                   </label>
-                  <input 
+                  <input
                     type="text"
                     placeholder="Scan or enter barcode"
                     value={variantForm.barcode}
@@ -599,8 +599,8 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
                 <label style={{ display: 'block', fontSize: '0.85rem', fontWeight: 'bold', color: '#334155', marginBottom: '6px' }}>
                   Variant Display Name (Auto-suggested)
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   value={variantForm.name}
                   onChange={e => setVariantForm({ ...variantForm, name: e.target.value })}
                   style={inputStyle}
@@ -618,11 +618,11 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
 
                 {/* Radio 1: Reuse existing */}
                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginBottom: '10px', fontSize: '0.85rem', color: '#1e293b' }}>
-                  <input 
-                    type="radio" 
-                    name="imageOption" 
-                    checked={!variantForm.useCustomImage} 
-                    onChange={() => setVariantForm({ ...variantForm, useCustomImage: false })} 
+                  <input
+                    type="radio"
+                    name="imageOption"
+                    checked={!variantForm.useCustomImage}
+                    onChange={() => setVariantForm({ ...variantForm, useCustomImage: false })}
                   />
                   <span><b>Reuse base product photo</b> (Recommended if packaging looks same)</span>
                 </label>
@@ -640,11 +640,11 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
 
                 {/* Radio 2: Custom image */}
                 <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', marginTop: '12px', marginBottom: '10px', fontSize: '0.85rem', color: '#1e293b' }}>
-                  <input 
-                    type="radio" 
-                    name="imageOption" 
-                    checked={variantForm.useCustomImage} 
-                    onChange={() => setVariantForm({ ...variantForm, useCustomImage: true })} 
+                  <input
+                    type="radio"
+                    name="imageOption"
+                    checked={variantForm.useCustomImage}
+                    onChange={() => setVariantForm({ ...variantForm, useCustomImage: true })}
                   />
                   <span><b>Upload or use a different photo</b> (e.g. jar instead of pouch)</span>
                 </label>
@@ -652,8 +652,8 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
                 {variantForm.useCustomImage && (
                   <div style={{ marginLeft: '24px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-                      <input 
-                        type="file" 
+                      <input
+                        type="file"
                         accept="image/*"
                         onChange={handleVariantImageFileChange}
                         style={{ fontSize: '0.82rem', padding: '6px', backgroundColor: 'white', border: '1px solid #cbd5e1', borderRadius: '6px', flex: 1 }}
@@ -663,8 +663,8 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
                       )}
                     </div>
                     <div style={{ fontSize: '0.78rem', color: '#64748b' }}>Or enter Image URL directly:</div>
-                    <input 
-                      type="text" 
+                    <input
+                      type="text"
                       placeholder="https://... image URL"
                       value={variantForm.customImageUrl}
                       onChange={e => setVariantForm({ ...variantForm, customImageUrl: e.target.value })}

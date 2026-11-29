@@ -369,6 +369,30 @@ export default function UserDashboard({ user, onExit, onLogout, onUserUpdate }) 
           </button>
 
           <button
+            onClick={() => { window.location.hash = '#about'; }}
+            style={{
+              width: '100%', padding: '14px 16px',
+              background: '#fff', border: 'none', borderTop: '1px solid #f1f5f9',
+              display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+              cursor: 'pointer', textAlign: 'left',
+            }}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '12px' }}>
+              <span style={{
+                width: '38px', height: '38px', borderRadius: '12px',
+                background: 'linear-gradient(135deg, #dcfce7, #bbf7d0)',
+                display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+                fontSize: '1.1rem',
+              }}>ℹ️</span>
+              <span>
+                <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.95rem' }}>About PackItOut</div>
+                <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>Our Gorakhpur roots & mission for local dukaan</div>
+              </span>
+            </span>
+            <span style={{ color: '#94a3b8', fontSize: '1.2rem' }}>›</span>
+          </button>
+
+          <button
             onClick={() => setShowTerms(true)}
             style={{
               width: '100%', padding: '14px 16px',

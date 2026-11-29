@@ -636,6 +636,15 @@ export default function HomeFooter({ signInNudge = null }) {
                   <li>
                     <button
                       type="button"
+                      onClick={() => handleNav('#about')}
+                      style={{ background: 'none', border: 'none', padding: 0, color: '#0f172a', fontSize: '0.84rem', fontWeight: 800, cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: '6px' }}
+                    >
+                      <span>ℹ️</span> About PackItOut (Our Mission)
+                    </button>
+                  </li>
+                  <li>
+                    <button
+                      type="button"
                       onClick={handleOpenWhatsAppSupport}
                       style={{ background: 'none', border: 'none', padding: 0, color: BRAND_GREEN, fontSize: '0.84rem', fontWeight: 700, cursor: 'pointer', textAlign: 'left' }}
                     >
@@ -759,8 +768,16 @@ export default function HomeFooter({ signInNudge = null }) {
             <span>Made with ❤️ for Indian Local Dukaan & Smart Shoppers 🇮🇳</span>
           </div>
 
-          <div style={{ fontSize: '0.75rem', color: '#94a3b8', fontWeight: 600 }}>
-            © {new Date().getFullYear()} <strong>Agentic Services</strong> Pvt. Ltd. All rights reserved.
+          <div style={{ fontSize: '0.75rem', color: '#94a3b8', fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <span>© {new Date().getFullYear()} <strong>Agentic Services</strong> Pvt. Ltd. All rights reserved.</span>
+            <span>•</span>
+            <button
+              type="button"
+              onClick={() => handleNav('#about')}
+              style={{ background: 'none', border: 'none', padding: 0, color: BRAND_GREEN, fontWeight: 800, fontSize: '0.76rem', cursor: 'pointer', textDecoration: 'underline' }}
+            >
+              About PackItOut
+            </button>
           </div>
         </div>
 
