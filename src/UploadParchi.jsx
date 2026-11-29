@@ -77,6 +77,29 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
   });
 
   const [activeSlide, setActiveSlide] = useState(0);
+  const [isHovered, setIsHovered] = useState(false);
+  const touchStartX = useRef(null);
+
+  const handleTouchStart = (e) => {
+    if (e.touches && e.touches[0]) {
+      touchStartX.current = e.touches[0].clientX;
+    }
+  };
+
+  const handleTouchEnd = (e) => {
+    if (touchStartX.current === null || !e.changedTouches || !e.changedTouches[0]) return;
+    const diff = touchStartX.current - e.changedTouches[0].clientX;
+    if (Math.abs(diff) > 40) {
+      if (diff > 0) {
+        // Swiped left -> show delivery
+        setActiveSlide(1);
+      } else {
+        // Swiped right -> show parchi
+        setActiveSlide(0);
+      }
+    }
+    touchStartX.current = null;
+  };
 
   const fileInputRef = useRef(null);
 
@@ -133,17 +156,14 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
       .catch(() => {});
   }, [catalogItems]);
 
-  // 🔄 Auto Slider: Switches between Parchi & Delivery every 4.5s when delivery is on
+  // 🔄 Auto Slider: Smoothly slides between Parchi & Delivery every 4.5s when delivery is on
   useEffect(() => {
-    if (!deliveryInfo?.active) {
-      setActiveSlide(0);
-      return;
-    }
+    if (!deliveryInfo?.active || isHovered) return;
     const timer = setInterval(() => {
       setActiveSlide(prev => (prev === 0 ? 1 : 0));
     }, 4500);
     return () => clearInterval(timer);
-  }, [deliveryInfo?.active]);
+  }, [deliveryInfo?.active, isHovered]);
 
   const getTodayScanCount = () => {
     try {
@@ -355,74 +375,164 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
         style={{ display: 'none' }}
       />
 
-      {/* 🎠 HERO CAROUSEL: Auto-slides between Parchi and Fast Delivery when delivery is active */}
-      <div style={{ position: 'relative', marginBottom: deliveryInfo?.active ? '8px' : '25px' }}>
-        {activeSlide === 0 || !deliveryInfo?.active ? (
-          /* SLIDE 1: PARCHI UPLOAD */
-          <div style={{
-            background: 'linear-gradient(135deg, #ff6b6b, #ff4757)',
-            borderRadius: '18px',
-            padding: '18px',
+      {/* 🎠 HERO CAROUSEL: Smooth Horizontal Sliding Track (No abrupt changes) */}
+      <div
+        onMouseEnter={() => setIsHovered(true)}
+        onMouseLeave={() => setIsHovered(false)}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        style={{
+          position: 'relative',
+          borderRadius: '20px',
+          overflow: 'hidden',
+          marginBottom: deliveryInfo?.active ? '10px' : '25px',
+          boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)'
+        }}
+      >
+        <div
+          style={{
             display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            boxShadow: '0 6px 18px rgba(255, 71, 87, 0.28)',
-            color: 'white',
-            transition: 'all 0.3s ease-in-out'
-          }}>
-            <div style={{ flex: 1, paddingRight: '10px', textAlign: 'left' }}>
-              <span style={{ fontSize: '0.66rem', fontWeight: '900', letterSpacing: '0.6px', textTransform: 'uppercase', background: 'rgba(255,255,255,0.22)', padding: '2px 8px', borderRadius: '6px', display: 'inline-block', marginBottom: '6px' }}>
+            width: deliveryInfo?.active ? '200%' : '100%',
+            transform: deliveryInfo?.active ? `translateX(-${activeSlide * 50}%)` : 'translateX(0)',
+            transition: 'transform 0.65s cubic-bezier(0.25, 1, 0.5, 1)'
+          }}
+        >
+          {/* SLIDE 1: PARCHI UPLOAD */}
+          <div
+            style={{
+              width: deliveryInfo?.active ? '50%' : '100%',
+              flexShrink: 0,
+              boxSizing: 'border-box',
+              background: 'linear-gradient(135deg, #ff6b6b 0%, #ff4757 100%)',
+              padding: '20px 18px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              color: 'white',
+              minHeight: '160px'
+            }}
+          >
+            <div style={{ flex: 1, paddingRight: '12px', textAlign: 'left', zIndex: 1 }}>
+              <span style={{ fontSize: '0.66rem', fontWeight: '900', letterSpacing: '0.6px', textTransform: 'uppercase', background: 'rgba(255,255,255,0.24)', padding: '3px 8px', borderRadius: '6px', display: 'inline-block', marginBottom: '8px' }}>
                 ⚡ AI SMART SCAN
               </span>
-              <h3 style={{ margin: '0 0 6px 0', fontSize: '1.15rem', fontWeight: '800' }}>Have a list? Upload Parchi</h3>
+              <h3 style={{ margin: '0 0 6px 0', fontSize: '1.2rem', fontWeight: '900', letterSpacing: '-0.3px' }}>
+                Have a list? Upload Parchi
+              </h3>
               <p style={{ margin: '0 0 14px 0', fontSize: '0.8rem', opacity: '0.95', lineHeight: '1.4' }}>
                 Snap your handwritten list — AI reads it with smart alternatives & 1-tap cart add.
               </p>
-              <button onClick={handleUploadClick} style={{ backgroundColor: '#ffffff', color: '#ff4757', border: 'none', borderRadius: '10px', padding: '10px 16px', fontWeight: '900', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
+              <button
+                type="button"
+                onClick={handleUploadClick}
+                style={{
+                  backgroundColor: '#ffffff',
+                  color: '#ff4757',
+                  border: 'none',
+                  borderRadius: '10px',
+                  padding: '10px 18px',
+                  fontWeight: '900',
+                  fontSize: '0.9rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.15)'
+                }}
+              >
                 <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" strokeWidth="2.5" fill="none">
                   <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
                   <circle cx="12" cy="13" r="4"></circle>
                 </svg>
-                Upload Now
+                <span>Upload Now</span>
               </button>
             </div>
-            <div style={{ fontSize: '3.8rem', lineHeight: '1', transform: 'rotate(8deg)', filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.15))' }}>🧾</div>
+            <div style={{ fontSize: '4.2rem', lineHeight: '1', transform: 'rotate(8deg)', filter: 'drop-shadow(0 6px 14px rgba(0,0,0,0.2))', flexShrink: 0 }}>
+              🧾
+            </div>
           </div>
-        ) : (
-          /* SLIDE 2: HYPERLOCAL HOME DELIVERY */
-          <div style={{
-            background: 'linear-gradient(135deg, #059669 0%, #10b981 60%, #047857 100%)',
-            borderRadius: '18px',
-            padding: '18px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            boxShadow: '0 6px 18px rgba(16, 185, 129, 0.28)',
-            color: 'white',
-            transition: 'all 0.3s ease-in-out'
-          }}>
-            <div style={{ flex: 1, paddingRight: '10px', textAlign: 'left' }}>
-              <span style={{ fontSize: '0.66rem', fontWeight: '900', letterSpacing: '0.6px', textTransform: 'uppercase', background: 'rgba(255,255,255,0.25)', padding: '2px 8px', borderRadius: '6px', display: 'inline-block', marginBottom: '6px' }}>
-                🛵 LOCAL HOME DELIVERY
-              </span>
-              <h3 style={{ margin: '0 0 6px 0', fontSize: '1.18rem', fontWeight: '900', letterSpacing: '-0.3px' }}>
-                Delivery in ~{deliveryInfo.mins || 30} mins!
-              </h3>
-              <p style={{ margin: '0 0 14px 0', fontSize: '0.8rem', opacity: '0.95', lineHeight: '1.4' }}>
-                Safe 4-Digit Handover OTP • GPS accurate directions • Straight from your local shop.
-              </p>
-              <button
-                onClick={() => {
-                  window.scrollBy({ top: 380, behavior: 'smooth' });
+
+          {/* SLIDE 2: HYPERLOCAL HOME DELIVERY (AI-Generated 3D Artwork) */}
+          {deliveryInfo?.active && (
+            <div
+              style={{
+                width: '50%',
+                flexShrink: 0,
+                boxSizing: 'border-box',
+                position: 'relative',
+                overflow: 'hidden',
+                background: 'linear-gradient(135deg, #064e3b 0%, #065f46 40%, #047857 100%)',
+                padding: '20px 18px',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                color: 'white',
+                minHeight: '160px'
+              }}
+            >
+              {/* AI-Generated Background Image on Right Half */}
+              <img
+                src="/delivery_banner.jpg"
+                alt="Fast Grocery Delivery"
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: '56%',
+                  height: '100%',
+                  objectFit: 'cover',
+                  objectPosition: 'center right',
+                  opacity: 0.92,
+                  pointerEvents: 'none'
                 }}
-                style={{ backgroundColor: '#ffffff', color: '#059669', border: 'none', borderRadius: '10px', padding: '10px 16px', fontWeight: '900', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}
-              >
-                <span>Order for Delivery 🛵</span>
-              </button>
+              />
+              {/* Gradient Mask for clear readable text */}
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  background: 'linear-gradient(to right, #064e3b 0%, #064e3be6 48%, rgba(6,78,59,0.4) 75%, transparent 100%)',
+                  pointerEvents: 'none'
+                }}
+              />
+
+              <div style={{ flex: 1, paddingRight: '12px', textAlign: 'left', zIndex: 2, position: 'relative', maxWidth: '65%' }}>
+                <span style={{ fontSize: '0.66rem', fontWeight: '900', letterSpacing: '0.6px', textTransform: 'uppercase', background: 'rgba(255,255,255,0.22)', padding: '3px 8px', borderRadius: '6px', display: 'inline-block', marginBottom: '8px' }}>
+                  🛵 LOCAL HOME DELIVERY
+                </span>
+                <h3 style={{ margin: '0 0 6px 0', fontSize: '1.2rem', fontWeight: '900', letterSpacing: '-0.3px', textShadow: '0 2px 4px rgba(0,0,0,0.3)' }}>
+                  Delivery in ~{deliveryInfo.mins || 30} mins!
+                </h3>
+                <p style={{ margin: '0 0 14px 0', fontSize: '0.78rem', opacity: '0.95', lineHeight: '1.35', textShadow: '0 1px 3px rgba(0,0,0,0.4)' }}>
+                  Safe 4-Digit Handover OTP • GPS accurate gate delivery • From your local store.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    window.scrollBy({ top: 380, behavior: 'smooth' });
+                  }}
+                  style={{
+                    backgroundColor: '#ffffff',
+                    color: '#065f46',
+                    border: 'none',
+                    borderRadius: '10px',
+                    padding: '10px 18px',
+                    fontWeight: '900',
+                    fontSize: '0.9rem',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    cursor: 'pointer',
+                    boxShadow: '0 4px 12px rgba(0,0,0,0.2)'
+                  }}
+                >
+                  <span>Order for Delivery 🛵</span>
+                </button>
+              </div>
             </div>
-            <div style={{ fontSize: '3.8rem', lineHeight: '1', transform: 'rotate(-4deg)', filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.15))' }}>🛵</div>
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* 🔘 SLIDER DOT INDICATORS (Visible when delivery is active) */}
