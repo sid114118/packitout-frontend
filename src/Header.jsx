@@ -12,6 +12,16 @@ export default function Header({ user, onUserUpdate }) {
   const [selectedShopId, setSelectedShopId] = useState("");
   const [hasSearched, setHasSearched] = useState(false);
   const [isSavingShop, setIsSavingShop] = useState(false);
+  const [deliveryInfo, setDeliveryInfo] = useState(() => {
+    try {
+      if (user?.primaryShop && typeof user.primaryShop === 'object') {
+        if (user.primaryShop.deliveryEnabledByAdmin && user.primaryShop.deliveryActive) {
+          return { active: true, mins: user.primaryShop.deliveryEstimatedMins || 30 };
+        }
+      }
+    } catch {}
+    return null;
+  });
   // 🟢 Check if shop is open
   const isShopOpen = user?.primaryShop?.isOpen !== false; 
 
@@ -131,6 +141,11 @@ export default function Header({ user, onUserUpdate }) {
           if (data && data.name) {
             if (!user) localStorage.setItem("packitout_guest_shop_name", data.name);
             setActiveShopName(data.name);
+            if (data.deliveryEnabledByAdmin && data.deliveryActive) {
+              setDeliveryInfo({ active: true, mins: data.deliveryEstimatedMins || 30 });
+            } else {
+              setDeliveryInfo(null);
+            }
           }
         })
         .catch(console.error);
@@ -143,6 +158,13 @@ export default function Header({ user, onUserUpdate }) {
         setActiveShopName(e.detail.shopName);
       } else if (!user) {
         setActiveShopName(localStorage.getItem("packitout_guest_shop_name") || "");
+      }
+      if (e.detail?.deliveryEnabledByAdmin !== undefined) {
+        if (e.detail.deliveryEnabledByAdmin && e.detail.deliveryActive) {
+          setDeliveryInfo({ active: true, mins: e.detail.deliveryEstimatedMins || 30 });
+        } else {
+          setDeliveryInfo(null);
+        }
       }
     };
     window.addEventListener('PACKITOUT_SHOP_CHANGED', handleShopChanged);
@@ -202,18 +224,43 @@ export default function Header({ user, onUserUpdate }) {
           </div>
         </div>
 
-        {/* RIGHT: Profile Avatar */}
-        <button
-          onClick={() => window.location.hash = "#account"}
-          aria-label="My profile"
-          className="pio-press"
-          style={{ width: '40px', height: '40px', backgroundColor: '#f4f6f8', borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center', cursor: 'pointer', border: '1px solid #e2e8f0', flexShrink: 0, padding: 0 }}
-        >
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#475569" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <circle cx="12" cy="7.5" r="3.75" />
-            <path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" />
-          </svg>
-        </button>
+        {/* RIGHT: Delivery pill badge & Profile Avatar */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
+          {deliveryInfo?.active && (
+            <div
+              title={`Home delivery available in ~${deliveryInfo.mins || 30} mins`}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '4px',
+                padding: '6px 10px',
+                borderRadius: '999px',
+                backgroundColor: '#f0fdf4',
+                color: '#15803d',
+                border: '1px solid #bbf7d0',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                boxShadow: '0 1px 3px rgba(22, 163, 74, 0.12)',
+                letterSpacing: '0.2px'
+              }}
+            >
+              <span>🛵</span>
+              <span>~{deliveryInfo.mins || 30}m</span>
+            </div>
+          )}
+
+          <button
+            onClick={() => window.location.hash = "#account"}
+            aria-label="My profile"
+            className="pio-press"
+            style={{ width: '40px', height: '40px', backgroundColor: '#f4f6f8', borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center', cursor: 'pointer', border: '1px solid #e2e8f0', flexShrink: 0, padding: 0 }}
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#475569" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="7.5" r="3.75" />
+              <path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" />
+            </svg>
+          </button>
+        </div>
       </div>
 
       {/* 🔍 EXPANDING SHOP SELECTOR */}

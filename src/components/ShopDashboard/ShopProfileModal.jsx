@@ -12,6 +12,7 @@ export default function ShopProfileModal({ open, shop, onClose, onShopUpdated })
   const [form, setForm] = useState({
     name: '', ownerName: '', fullAddress: '', operatingHours: '',
     upiId: '', fssai: '', gst: '', panNumber: '',
+    deliveryActive: false, deliveryMinOrder: 0, deliveryFee: 0, deliveryMaxDistanceKm: 3, deliveryEstimatedMins: 30,
   });
   const [saving, setSaving] = useState(false);
 
@@ -26,6 +27,11 @@ export default function ShopProfileModal({ open, shop, onClose, onShopUpdated })
       fssai: shop.fssai || '',
       gst: shop.gst || '',
       panNumber: shop.panNumber || '',
+      deliveryActive: Boolean(shop.deliveryActive),
+      deliveryMinOrder: Number(shop.deliveryMinOrder) || 0,
+      deliveryFee: Number(shop.deliveryFee) || 0,
+      deliveryMaxDistanceKm: Number(shop.deliveryMaxDistanceKm) || 3,
+      deliveryEstimatedMins: Number(shop.deliveryEstimatedMins) || 30,
     });
   }, [open, shop]);
 
@@ -93,6 +99,103 @@ export default function ShopProfileModal({ open, shop, onClose, onShopUpdated })
           <Field label="FSSAI" value={form.fssai} onChange={v => setForm({ ...form, fssai: v })} />
           <Field label="GST number" value={form.gst} onChange={v => setForm({ ...form, gst: v })} />
           <Field label="PAN number" value={form.panNumber} onChange={v => setForm({ ...form, panNumber: v })} />
+
+          {/* 🛵 LOCAL HOME DELIVERY SETTINGS */}
+          <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, margin: '14px 0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+              <div style={{ fontWeight: 800, fontSize: '0.9rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span>🛵</span> Local Home Delivery
+              </div>
+              {shop.deliveryEnabledByAdmin ? (
+                <span style={{ fontSize: '0.7rem', background: '#dcfce7', color: '#15803d', padding: '2px 8px', borderRadius: '6px', fontWeight: 800 }}>
+                  Admin Approved ✅
+                </span>
+              ) : (
+                <span style={{ fontSize: '0.7rem', background: '#fee2e2', color: '#b91c1c', padding: '2px 8px', borderRadius: '6px', fontWeight: 800 }}>
+                  Admin Locked 🔒
+                </span>
+              )}
+            </div>
+
+            {!shop.deliveryEnabledByAdmin ? (
+              <div style={{ fontSize: '0.78rem', color: '#64748b', lineHeight: 1.5 }}>
+                Home Delivery permission has not been unlocked for your shop by Admin. If you have a delivery boy and want to offer home delivery to customers, please call or WhatsApp Admin at <strong>8546075545</strong>.
+              </div>
+            ) : (
+              <div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', marginBottom: 12, padding: '8px 10px', background: form.deliveryActive ? '#dcfce7' : '#ffffff', border: form.deliveryActive ? '1.5px solid #16a34a' : '1px solid #cbd5e1', borderRadius: 8 }}>
+                  <input
+                    type="checkbox"
+                    checked={form.deliveryActive}
+                    onChange={e => setForm({ ...form, deliveryActive: e.target.checked })}
+                    style={{ transform: 'scale(1.2)', accentColor: '#16a34a' }}
+                  />
+                  <div>
+                    <div style={{ fontWeight: 800, fontSize: '0.84rem', color: '#0f172a' }}>
+                      {form.deliveryActive ? '🟢 Delivery Service is ACTIVE' : '🔴 Delivery Service is PAUSED'}
+                    </div>
+                    <div style={{ fontSize: '0.72rem', color: '#475569' }}>
+                      Turn OFF on busy counter days or when delivery partner is on leave.
+                    </div>
+                  </div>
+                </label>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div>
+                    <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#475569', display: 'block', marginBottom: 4 }}>
+                      Min Order for Delivery (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={form.deliveryMinOrder}
+                      onChange={e => setForm({ ...form, deliveryMinOrder: Number(e.target.value) || 0 })}
+                      style={{ ...inputStyle, background: 'white' }}
+                      placeholder="e.g. 199"
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#475569', display: 'block', marginBottom: 4 }}>
+                      Delivery Fee (₹)
+                    </label>
+                    <input
+                      type="number"
+                      min="0"
+                      value={form.deliveryFee}
+                      onChange={e => setForm({ ...form, deliveryFee: Number(e.target.value) || 0 })}
+                      style={{ ...inputStyle, background: 'white' }}
+                      placeholder="0 for free"
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#475569', display: 'block', marginBottom: 4 }}>
+                      Max Delivery Radius (KM)
+                    </label>
+                    <input
+                      type="number"
+                      min="1"
+                      max="20"
+                      value={form.deliveryMaxDistanceKm}
+                      onChange={e => setForm({ ...form, deliveryMaxDistanceKm: Number(e.target.value) || 3 })}
+                      style={{ ...inputStyle, background: 'white' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ fontSize: '0.72rem', fontWeight: 800, color: '#475569', display: 'block', marginBottom: 4 }}>
+                      Est. Delivery Time (Mins)
+                    </label>
+                    <input
+                      type="number"
+                      min="5"
+                      value={form.deliveryEstimatedMins}
+                      onChange={e => setForm({ ...form, deliveryEstimatedMins: Number(e.target.value) || 30 })}
+                      style={{ ...inputStyle, background: 'white' }}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
 
           <button type="submit" disabled={saving} style={{ width: '100%', marginTop: 12, padding: 14, background: '#0f172a', color: 'white', border: 'none', borderRadius: 12, fontSize: '1rem', fontWeight: 800, cursor: saving ? 'wait' : 'pointer', opacity: saving ? 0.7 : 1 }}>
             {saving ? 'Saving…' : 'Save Profile'}

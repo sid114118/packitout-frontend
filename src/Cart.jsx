@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import Payment from './Payment.jsx';
 import PickupTimePicker from './PickupTimePicker.jsx';
 import PhoneCollectModal from './PhoneCollectModal.jsx';
 import useScrollToTop from './useScrollToTop';
 import { cdnImage } from './utils/cloudinaryUrl.js';
 import { trackEvent } from './utils/analyticsEngine.js';
+import { userFetch } from './utils/api.js';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
 
@@ -18,12 +19,120 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
   // 🚦 Checkout step: 'cart' → 'pickup' → 'payment'
   const [step, setStep] = useState('cart');
 
-  // Phone modal shows when user clicks "Choose Pickup Time" without a saved
-  // phone. Blocks the rest of checkout until a number is on file.
+  // 🛵 Fulfillment Type: 'PICKUP' vs 'DELIVERY'
+  const [fulfillmentType, setFulfillmentType] = useState('PICKUP');
+  const [addresses, setAddresses] = useState([]);
+  const [selectedAddressId, setSelectedAddressId] = useState(null);
+  const [showAddressModal, setShowAddressModal] = useState(false);
+  const [newAddressForm, setNewAddressForm] = useState({
+    label: 'Home',
+    line1: '',
+    landmark: '',
+    pincode: user?.pincode || '',
+    latitude: null,
+    longitude: null,
+    accuracy: null,
+  });
+  const [isDetectingGps, setIsDetectingGps] = useState(false);
+  const [savingAddress, setSavingAddress] = useState(false);
+
+  const fetchAddresses = useCallback(async () => {
+    if (!user?._id) return;
+    try {
+      const res = await userFetch(user, `/users/${user._id}/addresses`);
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data)) {
+          setAddresses(data);
+          if (data.length > 0) {
+            setSelectedAddressId(prev => {
+              if (prev && data.some(a => String(a._id) === String(prev))) return prev;
+              const def = data.find(a => a.isDefault) || data[0];
+              return def ? def._id : null;
+            });
+          }
+        }
+      }
+    } catch {}
+  }, [user]);
+
+  useEffect(() => {
+    fetchAddresses();
+  }, [fetchAddresses]);
+
+  const handleDetectGpsInCart = () => {
+    if (typeof window === 'undefined' || !navigator.geolocation) {
+      alert('Geolocation is not supported by your browser');
+      return;
+    }
+    setIsDetectingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setIsDetectingGps(false);
+        const { latitude, longitude, accuracy } = pos.coords;
+        setNewAddressForm(prev => ({
+          ...prev,
+          latitude: Number(latitude.toFixed(6)),
+          longitude: Number(longitude.toFixed(6)),
+          accuracy: Math.round(accuracy)
+        }));
+      },
+      (err) => {
+        setIsDetectingGps(false);
+        alert('Could not fetch GPS. Please allow location permissions in your browser.');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
+
+  const handleSaveNewAddress = async (e) => {
+    e?.preventDefault();
+    if (!newAddressForm.line1.trim()) {
+      alert('Please enter house/flat/street address');
+      return;
+    }
+    setSavingAddress(true);
+    try {
+      const res = await userFetch(user, `/users/${user._id}/addresses`, {
+        method: 'POST',
+        body: JSON.stringify({
+          ...newAddressForm,
+          pincode: newAddressForm.pincode || user?.pincode || '',
+          isDefault: addresses.length === 0
+        })
+      });
+      if (res.ok) {
+        const created = await res.json();
+        await fetchAddresses();
+        if (created?._id) setSelectedAddressId(created._id);
+        setShowAddressModal(false);
+        setNewAddressForm({
+          label: 'Home',
+          line1: '',
+          landmark: '',
+          pincode: user?.pincode || '',
+          latitude: null,
+          longitude: null,
+          accuracy: null
+        });
+      } else {
+        const err = await res.json().catch(() => ({}));
+        alert(err.error || 'Failed to save address');
+      }
+    } catch {
+      alert('Network error while saving address');
+    } finally {
+      setSavingAddress(false);
+    }
+  };
+
+  const selectedAddress = addresses.find(a => String(a._id) === String(selectedAddressId)) || addresses[0] || null;
+
+  // Phone modal shows when user clicks checkout without a saved phone.
   const [showPhoneModal, setShowPhoneModal] = useState(false);
   const [preOrderChecked, setPreOrderChecked] = useState(false);
 
-  const proceedToPickup = () => {
+  const proceedToCheckout = () => {
     if (!user) {
       window.location.hash = "#account";
       return;
@@ -32,7 +141,16 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
       setShowPhoneModal(true);
       return;
     }
-    trackEvent('BEGIN_CHECKOUT', { cartValue: finalBill, itemsCount: cart.length });
+    if (fulfillmentType === 'DELIVERY') {
+      if (!selectedAddress) {
+        setShowAddressModal(true);
+        return;
+      }
+      trackEvent('BEGIN_CHECKOUT', { cartValue: finalBill, itemsCount: cart.length, fulfillment: 'DELIVERY' });
+      setStep('payment');
+      return;
+    }
+    trackEvent('BEGIN_CHECKOUT', { cartValue: finalBill, itemsCount: cart.length, fulfillment: 'PICKUP' });
     setStep('pickup');
   };
 
@@ -72,6 +190,11 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
   const maxUsableDiscount = maxCoinsConsumable / 10;                // for display
 
   const finalBill = Number((itemTotal - discount).toFixed(2));
+  const shopSupportsDelivery = Boolean(targetShop?.deliveryEnabledByAdmin && targetShop?.deliveryActive);
+  const deliveryFee = (shopSupportsDelivery && fulfillmentType === 'DELIVERY') ? Number(targetShop?.deliveryFee || 0) : 0;
+  const deliveryMinOrder = Number(targetShop?.deliveryMinOrder || 0);
+  const isDeliveryBelowMin = Boolean(shopSupportsDelivery && fulfillmentType === 'DELIVERY' && deliveryMinOrder > 0 && itemTotal < deliveryMinOrder);
+  const grandTotal = Number((finalBill + deliveryFee).toFixed(2));
 
   const outOfStockItems = cart.filter(item => {
     if (!targetShop || !targetShop.inventory) return false;
@@ -200,8 +323,11 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
         coinsUsed={coinsUsed}
         pickupTime={pickup.pickupTime}
         isUrgent={pickup.isUrgent}
+        fulfillmentType={fulfillmentType}
+        deliveryAddress={fulfillmentType === 'DELIVERY' ? selectedAddress : null}
+        deliveryFee={fulfillmentType === 'DELIVERY' ? deliveryFee : 0}
         onUserUpdate={onUserUpdate}
-        onBack={() => setStep('pickup')}
+        onBack={() => setStep(fulfillmentType === 'DELIVERY' ? 'cart' : 'pickup')}
         onCheckoutSuccess={onCheckoutSuccess}
       />
     );
@@ -219,38 +345,181 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
 
       <div style={{ padding: '16px', maxWidth: '800px', margin: '0 auto' }}>
 
-        {/* 🏪 LOCKED SHOP SELECTION */}
-        <div style={{ backgroundColor: '#fff', padding: '16px', borderRadius: '20px', marginBottom: '20px', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
-          <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '800', marginBottom: '12px', letterSpacing: '0.5px', textTransform: 'uppercase' }}>
-            📍 Pickup From ({user?.pincode})
-          </div>
-
-          {loadingShops ? (
-            <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '12px', color: '#64748b', textAlign: 'center', fontWeight: '600' }}>🔍 Confirming shop details...</div>
-          ) : targetShop ? (
-            <div style={{ backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '14px 16px', borderRadius: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#0f172a', fontSize: '1.05rem', fontWeight: '800' }}>
-                  {targetShop.name}
-                  <span style={{ backgroundColor: '#fef08a', color: '#854d0e', fontSize: '0.65rem', padding: '3px 8px', borderRadius: '6px', fontWeight: '800' }}>⭐ Primary</span>
-                </div>
-              </div>
-              <div style={{ backgroundColor: '#16a34a', color: 'white', width: '28px', height: '28px', display: 'flex', justifyContent: 'center', alignItems: 'center', borderRadius: '8px', fontSize: '1.1rem', fontWeight: '900', boxShadow: '0 4px 10px rgba(22, 163, 74, 0.2)' }}>
-                ✓
-              </div>
-            </div>
-          ) : (
-            <div style={{ padding: '16px', background: '#fef2f2', color: '#b91c1c', borderRadius: '14px', fontSize: '0.9rem', fontWeight: '700', border: '1px solid #fecaca' }}>
-              <div style={{ marginBottom: '10px' }}>❌ No shops found in your pincode. Please update your profile.</div>
+        {/* 🛵 / 🏃‍♂️ FULFILLMENT SELECTOR (When Shop Offers Delivery) */}
+        {shopSupportsDelivery && (
+          <div style={{ backgroundColor: '#fff', padding: '12px', borderRadius: '20px', marginBottom: '16px', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', padding: '4px', background: '#f1f5f9', borderRadius: '14px' }}>
               <button
-                onClick={() => { window.location.hash = "#account"; }}
-                style={{ width: '100%', padding: '12px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '10px', fontWeight: '800', fontSize: '0.9rem', cursor: 'pointer', boxShadow: '0 4px 10px rgba(22, 163, 74, 0.2)' }}
+                type="button"
+                onClick={() => setFulfillmentType('PICKUP')}
+                style={{
+                  padding: '12px 10px',
+                  borderRadius: '11px',
+                  border: 'none',
+                  fontWeight: '800',
+                  fontSize: '0.9rem',
+                  cursor: 'pointer',
+                  background: fulfillmentType === 'PICKUP' ? '#fff' : 'transparent',
+                  color: fulfillmentType === 'PICKUP' ? '#0f172a' : '#64748b',
+                  boxShadow: fulfillmentType === 'PICKUP' ? '0 3px 10px rgba(0,0,0,0.08)' : 'none',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '4px',
+                  transition: 'all 0.15s ease'
+                }}
               >
-                Update Pincode
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span>🏃‍♂️ Store Pickup</span>
+                </div>
+                <span style={{ fontSize: '0.7rem', color: '#16a34a', fontWeight: '700' }}>Ready in 10 mins</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setFulfillmentType('DELIVERY')}
+                style={{
+                  padding: '12px 10px',
+                  borderRadius: '11px',
+                  border: 'none',
+                  fontWeight: '800',
+                  fontSize: '0.9rem',
+                  cursor: 'pointer',
+                  background: fulfillmentType === 'DELIVERY' ? '#16a34a' : 'transparent',
+                  color: fulfillmentType === 'DELIVERY' ? '#fff' : '#64748b',
+                  boxShadow: fulfillmentType === 'DELIVERY' ? '0 4px 14px rgba(22, 163, 74, 0.35)' : 'none',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  gap: '4px',
+                  transition: 'all 0.15s ease'
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                  <span>🛵 Home Delivery</span>
+                </div>
+                <span style={{ fontSize: '0.7rem', color: fulfillmentType === 'DELIVERY' ? '#dcfce7' : '#0284c7', fontWeight: '700' }}>
+                  ~{targetShop?.deliveryEstimatedMins || 30} mins {deliveryFee === 0 ? '(FREE)' : `(₹${deliveryFee})`}
+                </span>
               </button>
             </div>
-          )}
-        </div>
+          </div>
+        )}
+
+        {/* 📍 DELIVERY ADDRESS CARD (When Delivery is Active) */}
+        {fulfillmentType === 'DELIVERY' ? (
+          <div style={{ backgroundColor: '#fff', padding: '16px', borderRadius: '20px', marginBottom: '20px', boxShadow: '0 4px 15px rgba(0,0,0,0.03)', border: '1.5px solid #bbf7d0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <div style={{ fontSize: '0.78rem', color: '#166534', fontWeight: '900', letterSpacing: '0.5px', textTransform: 'uppercase', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span>🛵 Delivering To</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddressModal(true)}
+                style={{ background: 'none', border: 'none', color: '#16a34a', fontWeight: '800', fontSize: '0.8rem', cursor: 'pointer', padding: 0 }}
+              >
+                + Add / Change Address
+              </button>
+            </div>
+
+            {selectedAddress ? (
+              <div style={{ backgroundColor: '#f0fdf4', padding: '12px 14px', borderRadius: '12px', border: '1px solid #dcfce7' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+                  <span style={{ fontWeight: '900', color: '#0f172a', fontSize: '0.95rem' }}>
+                    {selectedAddress.label === 'Home' ? '🏠' : selectedAddress.label === 'Work' ? '🏢' : '📍'} {selectedAddress.label || 'Home'}
+                  </span>
+                  {selectedAddress.latitude && (
+                    <span style={{ background: '#dcfce7', color: '#15803d', fontSize: '0.65rem', fontWeight: '900', padding: '2px 6px', borderRadius: '6px' }}>
+                      📍 Exact GPS Linked
+                    </span>
+                  )}
+                </div>
+                <div style={{ fontSize: '0.85rem', color: '#334155', fontWeight: '600', lineHeight: 1.35 }}>
+                  {selectedAddress.line1}
+                </div>
+                {selectedAddress.landmark && (
+                  <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '2px' }}>
+                    Landmark: {selectedAddress.landmark}
+                  </div>
+                )}
+                <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px', fontWeight: '700' }}>
+                  Pincode: {selectedAddress.pincode || user?.pincode}
+                </div>
+
+                {addresses.length > 1 && (
+                  <div style={{ marginTop: '10px', paddingTop: '8px', borderTop: '1px dashed #cbd5e1' }}>
+                    <label style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: '800', display: 'block', marginBottom: '4px' }}>
+                      Choose Saved Address:
+                    </label>
+                    <select
+                      value={selectedAddressId || ''}
+                      onChange={(e) => setSelectedAddressId(e.target.value)}
+                      style={{ width: '100%', padding: '6px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', fontWeight: '600', color: '#0f172a' }}
+                    >
+                      {addresses.map(a => (
+                        <option key={a._id} value={a._id}>
+                          {a.label} - {a.line1} ({a.pincode})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div style={{ textAlign: 'center', padding: '16px', background: '#fef2f2', borderRadius: '12px', border: '1px solid #fecaca' }}>
+                <p style={{ margin: '0 0 10px 0', fontSize: '0.88rem', color: '#991b1b', fontWeight: '700' }}>
+                  No address found! Add your address to get fast home delivery.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setShowAddressModal(true)}
+                  style={{ background: '#16a34a', color: '#fff', border: 'none', padding: '10px 18px', borderRadius: '10px', fontWeight: '800', fontSize: '0.85rem', cursor: 'pointer', boxShadow: '0 3px 10px rgba(22,163,74,0.3)' }}
+                >
+                  📍 Add Delivery Address & GPS
+                </button>
+              </div>
+            )}
+
+            {isDeliveryBelowMin && (
+              <div style={{ marginTop: '10px', backgroundColor: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', padding: '8px 12px', borderRadius: '10px', fontSize: '0.78rem', fontWeight: '800' }}>
+                🛵 Minimum order for Home Delivery is ₹{deliveryMinOrder}. Add ₹{(deliveryMinOrder - itemTotal).toFixed(0)} more to order!
+              </div>
+            )}
+          </div>
+        ) : (
+          /* 🏪 LOCKED SHOP SELECTION (For Store Pickup) */
+          <div style={{ backgroundColor: '#fff', padding: '16px', borderRadius: '20px', marginBottom: '20px', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
+            <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '800', marginBottom: '12px', letterSpacing: '0.5px', textTransform: 'uppercase' }}>
+              📍 Pickup From ({user?.pincode})
+            </div>
+
+            {loadingShops ? (
+              <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '12px', color: '#64748b', textAlign: 'center', fontWeight: '600' }}>🔍 Confirming shop details...</div>
+            ) : targetShop ? (
+              <div style={{ backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '14px 16px', borderRadius: '14px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#0f172a', fontSize: '1.05rem', fontWeight: '800' }}>
+                    {targetShop.name}
+                    <span style={{ backgroundColor: '#fef08a', color: '#854d0e', fontSize: '0.65rem', padding: '3px 8px', borderRadius: '6px', fontWeight: '800' }}>⭐ Primary</span>
+                  </div>
+                </div>
+                <div style={{ backgroundColor: '#16a34a', color: 'white', width: '28px', height: '28px', display: 'flex', justifyContent: 'center', alignItems: 'center', borderRadius: '8px', fontSize: '1.1rem', fontWeight: '900', boxShadow: '0 4px 10px rgba(22, 163, 74, 0.2)' }}>
+                  ✓
+                </div>
+              </div>
+            ) : (
+              <div style={{ padding: '16px', background: '#fef2f2', color: '#b91c1c', borderRadius: '14px', fontSize: '0.9rem', fontWeight: '700', border: '1px solid #fecaca' }}>
+                <div style={{ marginBottom: '10px' }}>❌ No shops found in your pincode. Please update your profile.</div>
+                <button
+                  onClick={() => { window.location.hash = "#account"; }}
+                  style={{ width: '100%', padding: '12px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '10px', fontWeight: '800', fontSize: '0.9rem', cursor: 'pointer', boxShadow: '0 4px 10px rgba(22, 163, 74, 0.2)' }}
+                >
+                  Update Pincode
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* 🛒 ITEM SUMMARY */}
         <div style={{ backgroundColor: '#fff', borderRadius: '20px', padding: '20px 16px', marginBottom: '20px', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
@@ -481,9 +750,16 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
             </div>
           )}
 
+          {fulfillmentType === 'DELIVERY' && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: deliveryFee === 0 ? '#16a34a' : '#0f172a', fontWeight: '700', fontSize: '0.9rem', marginBottom: '12px' }}>
+              <span>🛵 Delivery Fee</span>
+              <span>{deliveryFee === 0 ? 'FREE' : `₹${deliveryFee.toFixed(2)}`}</span>
+            </div>
+          )}
+
           <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '16px', paddingTop: '16px', borderTop: '1px dashed #cbd5e1', fontWeight: '900', color: '#0f172a', fontSize: '1.2rem' }}>
             <span>To Pay</span>
-            <span>₹{finalBill.toFixed(2)}</span>
+            <span>₹{grandTotal.toFixed(2)}</span>
           </div>
 
           {/* 🎉 CELEBRATION BANNER */}
@@ -498,14 +774,180 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
       {/* Modern Floating Checkout Button */}
       <div style={{ position: 'fixed', bottom: '65px', left: 0, right: 0, backgroundColor: 'rgba(255, 255, 255, 0.9)', backdropFilter: 'blur(10px)', padding: '16px', borderTop: '1px solid rgba(0,0,0,0.05)', zIndex: 999 }}>
         <button
-          onClick={proceedToPickup}
-          disabled={hasOutOfStock || !targetShop || (targetShop && !targetShop.isOpen && targetShop.acceptsPreOrders === false) || (targetShop && !targetShop.isOpen && !preOrderChecked)}
-          style={{ width: '100%', maxWidth: '800px', margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '18px 24px', backgroundColor: (targetShop && (targetShop.isOpen || preOrderChecked)) ? '#16a34a' : '#cbd5e1', color: 'white', border: 'none', borderRadius: '16px', fontWeight: '900', fontSize: '1.15rem', cursor: (targetShop && (targetShop.isOpen || preOrderChecked)) ? 'pointer' : 'not-allowed', boxShadow: (targetShop && (targetShop.isOpen || preOrderChecked)) ? '0 8px 25px rgba(22, 163, 74, 0.35)' : 'none', transition: 'all 0.2s ease' }}
+          onClick={proceedToCheckout}
+          disabled={hasOutOfStock || !targetShop || (targetShop && !targetShop.isOpen && targetShop.acceptsPreOrders === false) || (targetShop && !targetShop.isOpen && !preOrderChecked) || isDeliveryBelowMin}
+          style={{
+            width: '100%',
+            maxWidth: '800px',
+            margin: '0 auto',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: '18px 24px',
+            backgroundColor: (!hasOutOfStock && !isDeliveryBelowMin && targetShop && (targetShop.isOpen || preOrderChecked)) ? '#16a34a' : '#cbd5e1',
+            color: 'white',
+            border: 'none',
+            borderRadius: '16px',
+            fontWeight: '900',
+            fontSize: '1.15rem',
+            cursor: (!hasOutOfStock && !isDeliveryBelowMin && targetShop && (targetShop.isOpen || preOrderChecked)) ? 'pointer' : 'not-allowed',
+            boxShadow: (!hasOutOfStock && !isDeliveryBelowMin && targetShop && (targetShop.isOpen || preOrderChecked)) ? '0 8px 25px rgba(22, 163, 74, 0.35)' : 'none',
+            transition: 'all 0.2s ease'
+          }}
         >
-          <span>{hasOutOfStock ? 'Remove out-of-stock items' : (targetShop && !targetShop.isOpen ? 'Place Pre-Order' : 'Choose Pickup Time')}</span>
-          <span>₹{finalBill.toFixed(2)} ›</span>
+          <span>
+            {hasOutOfStock
+              ? 'Remove out-of-stock items'
+              : isDeliveryBelowMin
+                ? `Add ₹${(deliveryMinOrder - itemTotal).toFixed(0)} more for Delivery`
+                : (fulfillmentType === 'DELIVERY' && !selectedAddress)
+                  ? 'Add Delivery Address'
+                  : (targetShop && !targetShop.isOpen)
+                    ? 'Place Pre-Order'
+                    : (fulfillmentType === 'DELIVERY')
+                      ? 'Proceed to Pay 🛵'
+                      : 'Choose Pickup Time 🏃‍♂️'}
+          </span>
+          <span>₹{grandTotal.toFixed(2)} ›</span>
         </button>
       </div>
+
+      {/* 📍 POPUP MODAL: Add Delivery Address with High-Accuracy GPS */}
+      {showAddressModal && (
+        <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '16px', zIndex: 1100 }}>
+          <div style={{ backgroundColor: '#fff', borderRadius: '24px', padding: '24px', width: '100%', maxWidth: '480px', boxShadow: '0 20px 40px rgba(0,0,0,0.2)', maxHeight: '90vh', overflowY: 'auto' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
+              <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: '900', color: '#0f172a' }}>📍 Add Delivery Address</h3>
+              <button
+                type="button"
+                onClick={() => setShowAddressModal(false)}
+                style={{ background: 'none', border: 'none', fontSize: '1.4rem', cursor: 'pointer', color: '#64748b' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveNewAddress} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              {/* GPS Detection Button */}
+              <div style={{ backgroundColor: '#f0fdf4', padding: '12px', borderRadius: '12px', border: '1px solid #bbf7d0', textAlign: 'center' }}>
+                <button
+                  type="button"
+                  onClick={handleDetectGpsInCart}
+                  disabled={isDetectingGps}
+                  style={{
+                    width: '100%',
+                    padding: '10px 14px',
+                    backgroundColor: newAddressForm.latitude ? '#15803d' : '#16a34a',
+                    color: '#fff',
+                    border: 'none',
+                    borderRadius: '10px',
+                    fontWeight: '800',
+                    fontSize: '0.9rem',
+                    cursor: 'pointer',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: '8px'
+                  }}
+                >
+                  <span>{isDetectingGps ? '⏳ Detecting GPS...' : newAddressForm.latitude ? '✓ GPS Captured!' : '📍 Detect My Exact House Location'}</span>
+                </button>
+                {newAddressForm.latitude ? (
+                  <div style={{ marginTop: '6px', fontSize: '0.75rem', color: '#166534', fontWeight: '700' }}>
+                    Accuracy: ~{newAddressForm.accuracy || 15}m ({newAddressForm.latitude.toFixed(4)}, {newAddressForm.longitude.toFixed(4)})
+                  </div>
+                ) : (
+                  <div style={{ marginTop: '6px', fontSize: '0.72rem', color: '#64748b' }}>
+                    Tapping this helps delivery boy navigate directly to your gate!
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.8rem', fontWeight: '800', color: '#334155', display: 'block', marginBottom: '6px' }}>Address Type</label>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  {['Home', 'Work', 'Other'].map(lbl => (
+                    <button
+                      key={lbl}
+                      type="button"
+                      onClick={() => setNewAddressForm(prev => ({ ...prev, label: lbl }))}
+                      style={{
+                        flex: 1,
+                        padding: '8px',
+                        borderRadius: '8px',
+                        border: '1px solid #cbd5e1',
+                        background: newAddressForm.label === lbl ? '#0f172a' : '#fff',
+                        color: newAddressForm.label === lbl ? '#fff' : '#334155',
+                        fontWeight: '800',
+                        fontSize: '0.82rem',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {lbl === 'Home' ? '🏠 ' : lbl === 'Work' ? '🏢 ' : '📍 '}{lbl}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.8rem', fontWeight: '800', color: '#334155', display: 'block', marginBottom: '6px' }}>
+                  House / Flat / Street / Mohalla *
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Flat 302, Green Valley Apartments, Station Road"
+                  value={newAddressForm.line1}
+                  onChange={(e) => setNewAddressForm(prev => ({ ...prev, line1: e.target.value }))}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.8rem', fontWeight: '800', color: '#334155', display: 'block', marginBottom: '6px' }}>
+                  Nearby Landmark (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Near Shiv Mandir / Behind City Hospital"
+                  value={newAddressForm.landmark}
+                  onChange={(e) => setNewAddressForm(prev => ({ ...prev, landmark: e.target.value }))}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
+                />
+              </div>
+
+              <div>
+                <label style={{ fontSize: '0.8rem', fontWeight: '800', color: '#334155', display: 'block', marginBottom: '6px' }}>
+                  Pincode
+                </label>
+                <input
+                  type="text"
+                  value={newAddressForm.pincode}
+                  onChange={(e) => setNewAddressForm(prev => ({ ...prev, pincode: e.target.value }))}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowAddressModal(false)}
+                  style={{ flex: 1, padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#f8fafc', color: '#475569', fontWeight: '800', cursor: 'pointer' }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingAddress}
+                  style={{ flex: 1.5, padding: '12px', borderRadius: '10px', border: 'none', background: '#16a34a', color: '#fff', fontWeight: '900', cursor: 'pointer', boxShadow: '0 4px 12px rgba(22,163,74,0.3)' }}
+                >
+                  {savingAddress ? 'Saving...' : 'Save & Deliver Here'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {showPhoneModal && (
         <PhoneCollectModal
@@ -514,7 +956,15 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
           onSaved={(updatedUser) => {
             onUserUpdate(updatedUser);
             setShowPhoneModal(false);
-            setStep('pickup');
+            if (fulfillmentType === 'DELIVERY') {
+              if (!selectedAddress) {
+                setShowAddressModal(true);
+              } else {
+                setStep('payment');
+              }
+            } else {
+              setStep('pickup');
+            }
           }}
         />
       )}

@@ -15,6 +15,7 @@ import { userFetch, BASE_URL } from './utils/api.js';
 const stageOf = (status) => {
   const s = (status || "").toLowerCase();
   if (s.includes("cancel")) return "cancelled";
+  if (s.includes("out for delivery") || s.includes("out_for_delivery")) return "out_for_delivery";
   if (s.includes("deliver") || s.includes("✅") || s.includes("🎉") || s.includes("done")) return "delivered";
   if (s.includes("ready")) return "ready";
   if (s.includes("pack")) return "packing";
@@ -1026,21 +1027,74 @@ function OrderCard({ order, onOpen, onCancel, onReview, onReorderItem, onCustome
             </div>
           )}
         </div>
-        <div style={{
-          background: badgeBg, color: badgeFg,
-          padding: '5px 11px', borderRadius: '999px',
-          fontWeight: 800, fontSize: '0.74rem', whiteSpace: 'nowrap',
-          border: `1px solid ${badgeBorder}`,
-          display: 'inline-flex', alignItems: 'center', gap: '5px',
-          flexShrink: 0,
-        }}>
-          {live && <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: accentColor, boxShadow: `0 0 0 3px ${accentColor}22` }} />}
-          {order.status || 'Pending'}
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '4px' }}>
+          <div style={{
+            background: badgeBg, color: badgeFg,
+            padding: '5px 11px', borderRadius: '999px',
+            fontWeight: 800, fontSize: '0.74rem', whiteSpace: 'nowrap',
+            border: `1px solid ${badgeBorder}`,
+            display: 'inline-flex', alignItems: 'center', gap: '5px',
+            flexShrink: 0,
+          }}>
+            {live && <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: accentColor, boxShadow: `0 0 0 3px ${accentColor}22` }} />}
+            {order.status || 'Pending'}
+          </div>
+          {order.fulfillmentType === 'DELIVERY' && (
+            <span style={{ fontSize: '0.66rem', fontWeight: 800, color: '#166534', background: '#dcfce7', padding: '2px 8px', borderRadius: '6px' }}>
+              🛵 Home Delivery
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Pickup-time chip (live orders only) */}
-      {showPickupBadge && (
+      {/* 🔐 DELIVERY HANDOVER OTP (Shown while order is live) */}
+      {order.fulfillmentType === 'DELIVERY' && order.deliveryOtp && !isDelivered && !isCancelled && (
+        <div style={{
+          marginTop: '10px',
+          padding: '10px 14px',
+          background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)',
+          borderRadius: '12px',
+          border: '1.5px solid #86efac',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+        }}>
+          <div>
+            <div style={{ fontSize: '0.68rem', color: '#166534', fontWeight: 900, letterSpacing: '0.5px' }}>
+              🔐 DELIVERY HANDOVER OTP
+            </div>
+            <div style={{ fontSize: '0.68rem', color: '#4b5563', marginTop: '2px', fontWeight: 500 }}>
+              Share with delivery boy upon receiving items
+            </div>
+          </div>
+          <div style={{
+            background: '#16a34a',
+            color: '#fff',
+            padding: '6px 14px',
+            borderRadius: '8px',
+            fontWeight: 900,
+            fontSize: '1.25rem',
+            letterSpacing: '3px',
+            fontFamily: 'monospace',
+            boxShadow: '0 2px 8px rgba(22, 163, 74, 0.25)'
+          }}>
+            {order.deliveryOtp}
+          </div>
+        </div>
+      )}
+
+      {/* Delivery destination address */}
+      {order.fulfillmentType === 'DELIVERY' && order.deliveryAddress && (
+        <div style={{ marginTop: '8px', fontSize: '0.74rem', color: '#64748b', display: 'flex', alignItems: 'center', gap: '4px' }}>
+          <span>🛵 Delivering to:</span>
+          <span style={{ fontWeight: 700, color: '#334155' }}>
+            {order.deliveryAddress.label || 'Home'} ({[order.deliveryAddress.line1, order.deliveryAddress.landmark].filter(Boolean).join(', ')})
+          </span>
+        </div>
+      )}
+
+      {/* Pickup-time chip (live orders only, when not delivery) */}
+      {showPickupBadge && order.fulfillmentType !== 'DELIVERY' && (
         <div style={{
           marginTop: '10px',
           display: 'inline-flex', alignItems: 'center', gap: '6px',

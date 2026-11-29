@@ -23,9 +23,15 @@ const buildUpiDeepLink = ({ upiId, payeeName, amount, note }) => {
   return `upi://pay?${params.toString()}`;
 };
 
-export default function Payment({ user, cart, targetShop, finalBill, useCoins, coinsUsed, pickupTime, isUrgent, onUserUpdate, onBack, onCheckoutSuccess }) {
+export default function Payment({
+  user, cart, targetShop, finalBill, useCoins, coinsUsed,
+  pickupTime, isUrgent, fulfillmentType = 'PICKUP', deliveryAddress = null, deliveryFee = 0,
+  onUserUpdate, onBack, onCheckoutSuccess
+}) {
   useScrollToTop();
 
+  const isDelivery = fulfillmentType === 'DELIVERY';
+  const totalPayable = Number(finalBill || 0) + (isDelivery ? Number(deliveryFee || 0) : 0);
   const [status, setStatus] = useState("");
   const shopUpiId = String(targetShop?.upiId || '').trim();
   const shopHasUpi = shopUpiId.includes('@');
@@ -39,17 +45,19 @@ export default function Payment({ user, cart, targetShop, finalBill, useCoins, c
   const submittingRef = useRef(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  const safeFinalBill = Number(finalBill || 0);
+  const safeFinalBill = totalPayable;
   const safePickup = {
     pickupTime: pickupTime || null,
     isUrgent: Boolean(isUrgent),
   };
 
-  const pickupLabel = safePickup.isUrgent
-    ? '⚡ Urgent — ASAP'
-    : safePickup.pickupTime
-      ? `🕒 Pickup at ${new Date(safePickup.pickupTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
-      : null;
+  const pickupLabel = isDelivery
+    ? `🛵 Delivery to ${deliveryAddress?.label || 'Home'} (${[deliveryAddress?.line1, deliveryAddress?.landmark].filter(Boolean).join(', ')})`
+    : safePickup.isUrgent
+      ? '⚡ Urgent — ASAP'
+      : safePickup.pickupTime
+        ? `🕒 Pickup at ${new Date(safePickup.pickupTime).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}`
+        : null;
 
   const cleanCartItems = () => cart
     .filter(item => item !== null)
@@ -102,6 +110,9 @@ export default function Payment({ user, cart, targetShop, finalBill, useCoins, c
         coinsUsed: useCoins ? Number(coinsUsed || 0) : 0,
         pickupTime: safePickup.pickupTime,
         isUrgent: safePickup.isUrgent,
+        fulfillmentType: isDelivery ? 'DELIVERY' : 'PICKUP',
+        deliveryAddress: isDelivery ? deliveryAddress : undefined,
+        deliveryFee: isDelivery ? Number(deliveryFee || 0) : 0,
       }),
     });
     const order = await response.json().catch(() => ({}));

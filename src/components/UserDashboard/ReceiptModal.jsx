@@ -77,20 +77,41 @@ export default function ReceiptModal({ selectedOrder, setSelectedOrder, onReorde
                   {new Date(selectedOrder.createdAt).toLocaleDateString()} • {new Date(selectedOrder.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                 </div>
 
-                {/* 🏷️ COUNTER PICKUP TOKEN */}
-                <div style={{
-                  marginTop: '10px',
-                  display: 'inline-block',
-                  background: '#f8fafc',
-                  border: '2px dashed #0f172a',
-                  borderRadius: '10px',
-                  padding: '6px 18px',
-                }}>
-                  <div style={{ fontSize: '0.66rem', color: '#64748b', fontWeight: 800, letterSpacing: '1px' }}>PICKUP TOKEN</div>
-                  <div style={{ fontSize: '1.45rem', color: '#0f172a', fontWeight: 900, letterSpacing: '1.5px' }}>
-                    #{selectedOrder._id?.slice(-5).toUpperCase()}
+                {/* 🏷️ COUNTER PICKUP TOKEN OR DELIVERY OTP */}
+                {selectedOrder.fulfillmentType === 'DELIVERY' ? (
+                  <div style={{
+                    marginTop: '10px',
+                    display: 'inline-block',
+                    background: '#f0fdf4',
+                    border: '2px dashed #16a34a',
+                    borderRadius: '12px',
+                    padding: '8px 20px',
+                  }}>
+                    <div style={{ fontSize: '0.68rem', color: '#166534', fontWeight: 900, letterSpacing: '1px' }}>
+                      🛵 DELIVERY HANDOVER OTP
+                    </div>
+                    <div style={{ fontSize: '1.8rem', color: '#16a34a', fontWeight: 900, letterSpacing: '4px', fontFamily: 'monospace' }}>
+                      {selectedOrder.deliveryOtp || '----'}
+                    </div>
+                    <div style={{ fontSize: '0.68rem', color: '#4b5563', marginTop: '2px', fontWeight: 600 }}>
+                      Share with delivery partner upon delivery
+                    </div>
                   </div>
-                </div>
+                ) : (
+                  <div style={{
+                    marginTop: '10px',
+                    display: 'inline-block',
+                    background: '#f8fafc',
+                    border: '2px dashed #0f172a',
+                    borderRadius: '10px',
+                    padding: '6px 18px',
+                  }}>
+                    <div style={{ fontSize: '0.66rem', color: '#64748b', fontWeight: 800, letterSpacing: '1px' }}>PICKUP TOKEN</div>
+                    <div style={{ fontSize: '1.45rem', color: '#0f172a', fontWeight: 900, letterSpacing: '1.5px' }}>
+                      #{selectedOrder._id?.slice(-5).toUpperCase()}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="dashed-line"></div>
@@ -191,12 +212,31 @@ export default function ReceiptModal({ selectedOrder, setSelectedOrder, onReorde
               <div className="dashed-line"></div>
 
               {/* TOTALS */}
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '15px 0' }}>
+              {Number(selectedOrder.deliveryFee || 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', fontSize: '0.85rem', color: '#64748b', fontWeight: '600' }}>
+                  <span>🛵 Delivery Fee</span>
+                  <span>₹{selectedOrder.deliveryFee}</span>
+                </div>
+              )}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '12px 0 15px 0' }}>
                 <span style={{ fontSize: '1.1rem', color: '#0f172a', fontWeight: '900', textTransform: 'uppercase' }}>Total</span>
                 <span style={{ fontSize: '1.3rem', color: '#0f172a', fontWeight: '900' }}>
                   {typeof selectedOrder.totalAmount === 'number' ? `₹${selectedOrder.totalAmount}` : selectedOrder.totalAmount}
                 </span>
               </div>
+
+              {/* 🛵 DELIVERY ADDRESS DETAILS */}
+              {selectedOrder.fulfillmentType === 'DELIVERY' && selectedOrder.deliveryAddress && (
+                <div style={{ marginTop: '10px', padding: '10px 12px', background: '#f8fafc', borderRadius: '10px', border: '1px solid #e2e8f0', fontSize: '0.78rem' }}>
+                  <div style={{ fontWeight: '800', color: '#0f172a', marginBottom: '2px', display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <span>🛵 Delivering To:</span>
+                    <span style={{ color: '#16a34a' }}>{selectedOrder.deliveryAddress.label || 'Home'}</span>
+                  </div>
+                  <div style={{ color: '#475569', lineHeight: 1.3 }}>
+                    {[selectedOrder.deliveryAddress.line1, selectedOrder.deliveryAddress.landmark, selectedOrder.deliveryAddress.pincode].filter(Boolean).join(', ')}
+                  </div>
+                </div>
+              )}
 
               {/* 📒 KHATA SUMMARY BOX INSIDE RECEIPT */}
               {(khata.addedDue > 0 || khata.previousDue > 0) && (

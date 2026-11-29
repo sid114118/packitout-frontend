@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { userFetch } from '../../utils/api.js';
 import { useToast } from '../../ui/DialogProvider.jsx';
 
-const EMPTY_FORM = { label: 'Home', line1: '', line2: '', landmark: '', pincode: '', isDefault: false };
+const EMPTY_FORM = { label: 'Home', line1: '', line2: '', landmark: '', pincode: '', latitude: null, longitude: null, accuracy: null, isDefault: false };
 
 export default function AddressBook({ user }) {
   const triggerToast = useToast();
@@ -12,6 +12,33 @@ export default function AddressBook({ user }) {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
+  const [isDetectingGps, setIsDetectingGps] = useState(false);
+
+  const handleDetectGps = () => {
+    if (typeof window === 'undefined' || !navigator.geolocation) {
+      triggerToast('Geolocation is not supported by your browser', 'error');
+      return;
+    }
+    setIsDetectingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setIsDetectingGps(false);
+        const { latitude, longitude, accuracy } = pos.coords;
+        setForm(prev => ({
+          ...prev,
+          latitude: Number(latitude.toFixed(6)),
+          longitude: Number(longitude.toFixed(6)),
+          accuracy: Math.round(accuracy),
+        }));
+        triggerToast(`📍 Exact GPS captured! Accuracy: ~${Math.round(accuracy)}m`, 'success');
+      },
+      (err) => {
+        setIsDetectingGps(false);
+        triggerToast('Could not fetch GPS. Please allow location access.', 'error');
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
+    );
+  };
 
   const refresh = useCallback(async () => {
     if (!user?._id) return;
@@ -39,6 +66,9 @@ export default function AddressBook({ user }) {
       line2: addr.line2 || '',
       landmark: addr.landmark || '',
       pincode: addr.pincode || '',
+      latitude: addr.latitude || null,
+      longitude: addr.longitude || null,
+      accuracy: addr.accuracy || null,
       isDefault: !!addr.isDefault,
     });
     setShowForm(true);
@@ -118,6 +148,43 @@ export default function AddressBook({ user }) {
           <input type="text" placeholder="Area, Street" value={form.line2} onChange={e => setForm({ ...form, line2: e.target.value })} style={{ ...inputStyle, marginBottom: 10 }} />
           <input type="text" placeholder="Landmark" value={form.landmark} onChange={e => setForm({ ...form, landmark: e.target.value })} style={{ ...inputStyle, marginBottom: 10 }} />
           <input type="text" placeholder="Pincode (6 digits)" value={form.pincode} onChange={e => setForm({ ...form, pincode: e.target.value })} style={{ ...inputStyle, marginBottom: 10 }} inputMode="numeric" maxLength={6} />
+          
+          {/* 📍 GPS Location Detection Button */}
+          <div style={{ marginBottom: 12, padding: 10, background: form.latitude && form.longitude ? '#f0fdf4' : '#f8fafc', border: form.latitude && form.longitude ? '1.5px solid #86efac' : '1px dashed #cbd5e1', borderRadius: 10 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+              <button
+                type="button"
+                disabled={isDetectingGps}
+                onClick={handleDetectGps}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: '7px 12px',
+                  background: form.latitude && form.longitude ? '#16a34a' : '#0f172a',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: 8,
+                  fontSize: '0.8rem',
+                  fontWeight: 800,
+                  cursor: isDetectingGps ? 'wait' : 'pointer',
+                }}
+              >
+                <span>📍</span>
+                <span>{isDetectingGps ? 'Detecting GPS…' : (form.latitude && form.longitude ? 'Update Exact GPS' : 'Detect My Exact House Location')}</span>
+              </button>
+
+              {form.latitude && form.longitude && (
+                <span style={{ fontSize: '0.72rem', color: '#166534', fontWeight: 800 }}>
+                  GPS Linked ✅ (~{form.accuracy || 10}m accuracy)
+                </span>
+              )}
+            </div>
+            <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: 4 }}>
+              Helps local delivery boy navigate directly to your gate via Google Maps.
+            </div>
+          </div>
+
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, color: '#475569', fontSize: '0.9rem' }}>
             <input type="checkbox" checked={form.isDefault} onChange={e => setForm({ ...form, isDefault: e.target.checked })} />
             Use as default address
@@ -147,6 +214,11 @@ export default function AddressBook({ user }) {
                 {addr.line1}{addr.line2 ? `, ${addr.line2}` : ''}
                 {addr.landmark ? <><br />Near {addr.landmark}</> : null}
                 {addr.pincode ? <><br />— {addr.pincode}</> : null}
+                {addr.latitude && addr.longitude && (
+                  <div style={{ marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4, background: '#f0fdf4', color: '#166534', border: '1px solid #bbf7d0', borderRadius: 4, padding: '1px 6px', fontSize: '0.7rem', fontWeight: 800 }}>
+                    📍 GPS Linked
+                  </div>
+                )}
               </div>
               <div style={{ display: 'flex', gap: 6, marginTop: 10, flexWrap: 'wrap' }}>
                 {!addr.isDefault && (

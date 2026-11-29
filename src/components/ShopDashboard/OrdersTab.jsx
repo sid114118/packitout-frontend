@@ -24,6 +24,35 @@ export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, sh
   const [pricingTarget, setPricingTarget] = useState(null); // { orderId, itemIndex, priceInput }
   const [isSavingPrice, setIsSavingPrice] = useState(false);
   const [khataLoadingId, setKhataLoadingId] = useState(null);
+  const [deliveryOtpInputs, setDeliveryOtpInputs] = useState({});
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState({});
+
+  const handleVerifyDeliveryOtp = async (orderId) => {
+    const otp = (deliveryOtpInputs[orderId] || '').trim();
+    if (!otp || otp.length < 4) {
+      toast('Please enter 4-digit Delivery OTP from customer', 'error');
+      return;
+    }
+    setIsVerifyingOtp(prev => ({ ...prev, [orderId]: true }));
+    try {
+      const res = await shopFetch(shopData, `/orders/${orderId}/verify-delivery-otp`, {
+        method: 'POST',
+        body: JSON.stringify({ otp }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast('🎉 Delivery Handover Verified & Completed!', 'success');
+        setDeliveryOtpInputs(prev => ({ ...prev, [orderId]: '' }));
+        if (refreshOrders) refreshOrders();
+      } else {
+        toast(data.error || 'Incorrect Delivery OTP', 'error');
+      }
+    } catch {
+      toast('Network error during OTP verification', 'error');
+    } finally {
+      setIsVerifyingOtp(prev => ({ ...prev, [orderId]: false }));
+    }
+  };
 
   const handleSendKhataRequest = async (orderId) => {
     setKhataLoadingId(orderId);
@@ -151,6 +180,10 @@ export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, sh
       payBadge = { label: '⏳ Khata Requested', bg: '#fef9c3', fg: '#854d0e', border: '#fde68a' };
     } else if (order.khataRequest?.status === 'declined') {
       payBadge = { label: '❌ Khata Declined', bg: '#fef2f2', fg: '#991b1b', border: '#fecaca' };
+    }
+    const isDelivery = order.fulfillmentType === 'DELIVERY';
+    if (order.paymentMethod === 'POP' && !isPaid) {
+      payBadge = { label: isDelivery ? '💵 Cash on Delivery' : '✋ Collect at Pickup', bg: '#ffedd5', fg: '#c2410c', border: '#fed7aa' };
     } else if (isPaid && order.paymentMethod === 'UPI') payBadge = { label: '💳 UPI Received', bg: '#d1fae5', fg: '#059669', border: '#a7f3d0' };
     else if (isPaid) payBadge = { label: '💵 Paid in Person', bg: '#d1fae5', fg: '#059669', border: '#a7f3d0' };
     else if (isUpiPending) payBadge = { label: '⏳ Awaiting UPI', bg: '#fef9c3', fg: '#854d0e', border: '#fde68a' };
@@ -250,8 +283,15 @@ export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, sh
         {/* Header: Order ID & Status */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid #f1f5f9', paddingBottom: '12px', marginBottom: '12px' }}>
           <div>
-            <div style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 'bold' }}>
-              ORDER #{order._id.slice(-5).toUpperCase()} {order.orderSource === 'POS' && <span style={{ marginLeft: '6px', background: '#059669', color: '#fff', padding: '2px 7px', borderRadius: '6px', fontSize: '0.7rem' }}>⚡ Counter POS</span>}
+            <div style={{ fontSize: '0.8rem', color: '#64748b', fontWeight: 'bold', display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
+              <span>ORDER #{order._id.slice(-5).toUpperCase()}</span>
+              {order.orderSource === 'POS' ? (
+                <span style={{ background: '#059669', color: '#fff', padding: '2px 7px', borderRadius: '6px', fontSize: '0.7rem' }}>⚡ Counter POS</span>
+              ) : isDelivery ? (
+                <span style={{ background: '#16a34a', color: '#fff', padding: '2px 8px', borderRadius: '6px', fontSize: '0.72rem', fontWeight: 900 }}>🛵 HOME DELIVERY</span>
+              ) : (
+                <span style={{ background: '#0284c7', color: '#fff', padding: '2px 8px', borderRadius: '6px', fontSize: '0.72rem', fontWeight: 900 }}>🏃‍♂️ PICKUP</span>
+              )}
             </div>
             <div style={{ fontSize: '0.8rem', color: '#94a3b8', marginTop: '4px' }}>
               {new Date(order.createdAt).toLocaleString()}
@@ -434,6 +474,88 @@ export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, sh
             )}
           </button>
         </div>
+
+        {/* 🛵 Delivery Address & Google Maps Navigation for Delivery Partner */}
+        {isDelivery && (
+          <div style={{ background: '#f0fdf4', border: '1.5px solid #86efac', borderRadius: '12px', padding: '12px 14px', marginBottom: '15px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+              <span style={{ fontSize: '0.84rem', fontWeight: 900, color: '#166534', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span>🛵</span> Delivery to Customer Address
+              </span>
+              <span style={{ fontSize: '0.74rem', background: '#dcfce7', color: '#15803d', padding: '2px 8px', borderRadius: '6px', fontWeight: 800 }}>
+                {order.deliveryAddress?.label || 'Home'}
+              </span>
+            </div>
+
+            <div style={{ fontSize: '0.9rem', fontWeight: 700, color: '#0f172a', lineHeight: 1.4 }}>
+              {[order.deliveryAddress?.line1, order.deliveryAddress?.line2].filter(Boolean).join(', ') || 'Address details in order'}
+            </div>
+            {order.deliveryAddress?.landmark && (
+              <div style={{ fontSize: '0.82rem', color: '#334155', marginTop: '3px' }}>
+                📍 <strong>Landmark:</strong> {order.deliveryAddress.landmark}
+              </div>
+            )}
+            {order.deliveryAddress?.pincode && (
+              <div style={{ fontSize: '0.78rem', color: '#64748b', marginTop: '2px' }}>
+                Pincode: {order.deliveryAddress.pincode}
+              </div>
+            )}
+
+            <div style={{ marginTop: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => {
+                  const lat = order.deliveryAddress?.latitude;
+                  const lng = order.deliveryAddress?.longitude;
+                  let mapUrl = '';
+                  if (lat && lng) {
+                    mapUrl = `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+                  } else {
+                    const query = encodeURIComponent([order.deliveryAddress?.line1, order.deliveryAddress?.line2, order.deliveryAddress?.landmark, order.deliveryAddress?.pincode].filter(Boolean).join(', '));
+                    mapUrl = `https://www.google.com/maps/search/?api=1&query=${query}`;
+                  }
+                  window.open(mapUrl, '_blank');
+                }}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '7px 14px',
+                  background: '#16a34a',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: '8px',
+                  fontSize: '0.82rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  boxShadow: '0 2px 6px rgba(22,163,74,0.25)',
+                }}
+              >
+                🗺️ Open in Google Maps (Direction)
+              </button>
+              {customerPhone && (
+                <a
+                  href={`tel:${customerPhone}`}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    padding: '7px 14px',
+                    background: '#ffffff',
+                    color: '#0f172a',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: '8px',
+                    fontSize: '0.82rem',
+                    fontWeight: 800,
+                    textDecoration: 'none',
+                  }}
+                >
+                  📞 Call Customer
+                </a>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Items List */}
         <div style={{ marginBottom: '15px' }}>
@@ -841,6 +963,104 @@ export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, sh
                         {order.unreadCountShop} new
                       </span>
                     )}
+                  </button>
+
+                  <button
+                    onClick={() => updateOrderStatus(order._id, 'Cancelled ❌')}
+                    style={{ flex: '1 1 100%', padding: '10px', backgroundColor: 'transparent', color: '#ef4444', border: '1px dashed #fca5a5', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.9rem', marginTop: '4px' }}
+                  >
+                    ❌ Cancel Order
+                  </button>
+                </>
+              ) : isDelivery ? (
+                <>
+                  {order.status === 'Accepted 👨‍🍳' && (
+                    <>
+                      <button
+                        onClick={() => updateOrderStatus(order._id, 'Packing 📦')}
+                        style={{ flex: '1 1 45%', padding: '12px', backgroundColor: '#f1f5f9', color: '#334155', border: '1px solid #cbd5e1', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.9rem' }}
+                      >
+                        📦 Start Packing
+                      </button>
+                      <button
+                        onClick={() => updateOrderStatus(order._id, 'Out for Delivery 🛵')}
+                        style={{ flex: '1 1 45%', padding: '12px', backgroundColor: '#16a34a', color: '#ffffff', border: 'none', borderRadius: '8px', fontWeight: '900', cursor: 'pointer', fontSize: '0.9rem', boxShadow: '0 4px 10px rgba(22, 163, 74, 0.25)' }}
+                      >
+                        🛵 Out for Delivery
+                      </button>
+                    </>
+                  )}
+
+                  {order.status === 'Packing 📦' && (
+                    <button
+                      onClick={() => updateOrderStatus(order._id, 'Out for Delivery 🛵')}
+                      style={{ flex: '1 1 100%', padding: '14px', backgroundColor: '#16a34a', color: '#ffffff', border: 'none', borderRadius: '10px', fontWeight: '900', cursor: 'pointer', fontSize: '1rem', boxShadow: '0 6px 16px rgba(22, 163, 74, 0.3)' }}
+                    >
+                      🛵 Send Out for Delivery
+                    </button>
+                  )}
+
+                  {order.status === 'Out for Delivery 🛵' && (
+                    <div style={{ flex: '1 1 100%', background: '#f0fdf4', border: '2px solid #86efac', borderRadius: '12px', padding: '14px', boxSizing: 'border-box' }}>
+                      <div style={{ fontSize: '0.86rem', fontWeight: 900, color: '#166534', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                        <span>🔐</span> Handover Verification (Enter Customer's 4-Digit OTP):
+                      </div>
+                      <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                        <input
+                          type="text"
+                          maxLength="4"
+                          placeholder="4-digit OTP"
+                          value={deliveryOtpInputs[order._id] || ''}
+                          onChange={(e) => setDeliveryOtpInputs(prev => ({ ...prev, [order._id]: e.target.value.replace(/\D/g, '').slice(0, 4) }))}
+                          style={{ flex: '1 1 140px', padding: '10px 14px', fontSize: '1.2rem', fontWeight: 900, letterSpacing: '6px', textAlign: 'center', border: '2px solid #86efac', borderRadius: '8px', background: '#ffffff', color: '#0f172a' }}
+                        />
+                        <button
+                          type="button"
+                          disabled={isVerifyingOtp[order._id] || (deliveryOtpInputs[order._id] || '').length < 4}
+                          onClick={() => handleVerifyDeliveryOtp(order._id)}
+                          style={{
+                            padding: '10px 18px',
+                            backgroundColor: (deliveryOtpInputs[order._id] || '').length === 4 ? '#16a34a' : '#94a3b8',
+                            color: '#ffffff',
+                            border: 'none',
+                            borderRadius: '8px',
+                            fontWeight: 900,
+                            fontSize: '0.92rem',
+                            cursor: (deliveryOtpInputs[order._id] || '').length === 4 ? 'pointer' : 'not-allowed',
+                            boxShadow: '0 4px 12px rgba(22, 163, 74, 0.28)',
+                          }}
+                        >
+                          {isVerifyingOtp[order._id] ? 'Verifying…' : 'Verify & Deliver ✅'}
+                        </button>
+                      </div>
+                      <div style={{ fontSize: '0.74rem', color: '#15803d', marginTop: '6px' }}>
+                        Customer screen shows a 4-digit code. Delivery boy must enter it to complete delivery.
+                      </div>
+                    </div>
+                  )}
+
+                  <button
+                    onClick={() => setActiveChatOrder(order)}
+                    style={{
+                      flex: '1 1 100%',
+                      padding: '12px',
+                      backgroundColor: '#25d366',
+                      color: 'white',
+                      border: 'none',
+                      borderRadius: '10px',
+                      fontWeight: '800',
+                      cursor: 'pointer',
+                      fontSize: '0.92rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '8px',
+                      boxShadow: '0 4px 12px rgba(37, 211, 102, 0.28)',
+                      marginTop: '4px'
+                    }}
+                  >
+                    <ChatIcon size={18} color="#ffffff" />
+                    <span>Chat & Replace Item (ग्राहक से चैट करें)</span>
                   </button>
 
                   <button

@@ -56,6 +56,28 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
   const [sendingToShop, setSendingToShop] = useState(false);
   const [serverDailyLimit, setServerDailyLimit] = useState(false);
 
+  // 🛵 Delivery State & Auto-Slider
+  const [deliveryInfo, setDeliveryInfo] = useState(() => {
+    try {
+      const u = JSON.parse(localStorage.getItem("packitout_user") || "{}");
+      if (u.primaryShop && typeof u.primaryShop === 'object') {
+        if (u.primaryShop.deliveryEnabledByAdmin && u.primaryShop.deliveryActive) {
+          return { active: true, mins: u.primaryShop.deliveryEstimatedMins || 30, fee: u.primaryShop.deliveryFee || 0, minOrder: u.primaryShop.deliveryMinOrder || 0 };
+        }
+      }
+      const activeRaw = localStorage.getItem('packitout_active_shop');
+      if (activeRaw) {
+        const parsed = JSON.parse(activeRaw);
+        if (parsed.deliveryEnabledByAdmin && parsed.deliveryActive) {
+          return { active: true, mins: parsed.deliveryEstimatedMins || 30, fee: parsed.deliveryFee || 0, minOrder: parsed.deliveryMinOrder || 0 };
+        }
+      }
+    } catch {}
+    return null;
+  });
+
+  const [activeSlide, setActiveSlide] = useState(0);
+
   const fileInputRef = useRef(null);
 
   // Lazy-load shop items for the drawer if not provided directly via props
@@ -84,6 +106,44 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
       }
     }
   }, [shopItems]);
+
+  useEffect(() => {
+    const shopId = (catalogItems[0]?.shopId) || (() => {
+      try {
+        const u = JSON.parse(localStorage.getItem("packitout_user") || "{}");
+        return u.primaryShop?._id || u.primaryShop || localStorage.getItem("packitout_guest_shop_id");
+      } catch { return null; }
+    })();
+    if (!shopId) return;
+
+    fetch(`${BASE_URL}/shops/${shopId}/checkout-info`)
+      .then(res => res.ok ? res.json() : null)
+      .then(data => {
+        if (data && data.deliveryEnabledByAdmin && data.deliveryActive) {
+          setDeliveryInfo({
+            active: true,
+            mins: data.deliveryEstimatedMins || 30,
+            fee: data.deliveryFee || 0,
+            minOrder: data.deliveryMinOrder || 0
+          });
+        } else {
+          setDeliveryInfo(null);
+        }
+      })
+      .catch(() => {});
+  }, [catalogItems]);
+
+  // 🔄 Auto Slider: Switches between Parchi & Delivery every 4.5s when delivery is on
+  useEffect(() => {
+    if (!deliveryInfo?.active) {
+      setActiveSlide(0);
+      return;
+    }
+    const timer = setInterval(() => {
+      setActiveSlide(prev => (prev === 0 ? 1 : 0));
+    }, 4500);
+    return () => clearInterval(timer);
+  }, [deliveryInfo?.active]);
 
   const getTodayScanCount = () => {
     try {
@@ -295,22 +355,111 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
         style={{ display: 'none' }}
       />
 
-      <div style={{ background: 'linear-gradient(135deg, #ff6b6b, #ff4757)', borderRadius: '16px', padding: '18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '25px', boxShadow: '0 4px 12px rgba(255, 71, 87, 0.25)', color: 'white' }}>
-        <div style={{ flex: 1, paddingRight: '10px', textAlign: 'left' }}>
-          <h3 style={{ margin: '0 0 6px 0', fontSize: '1.15rem', fontWeight: '800' }}>Have a list? Upload Parchi</h3>
-          <p style={{ margin: '0 0 14px 0', fontSize: '0.8rem', opacity: '0.95', lineHeight: '1.4' }}>
-            Snap your handwritten list — AI reads it with smart alternatives & 1-tap cart add.
-          </p>
-          <button onClick={handleUploadClick} style={{ backgroundColor: '#ffffff', color: '#ff4757', border: 'none', borderRadius: '8px', padding: '10px 16px', fontWeight: 'bold', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', boxShadow: '0 2px 5px rgba(0,0,0,0.1)' }}>
-            <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" strokeWidth="2.5" fill="none">
-              <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
-              <circle cx="12" cy="13" r="4"></circle>
-            </svg>
-            Upload Now
-          </button>
-        </div>
-        <div style={{ fontSize: '4rem', lineHeight: '1', transform: 'rotate(8deg)' }}>🧾</div>
+      {/* 🎠 HERO CAROUSEL: Auto-slides between Parchi and Fast Delivery when delivery is active */}
+      <div style={{ position: 'relative', marginBottom: deliveryInfo?.active ? '8px' : '25px' }}>
+        {activeSlide === 0 || !deliveryInfo?.active ? (
+          /* SLIDE 1: PARCHI UPLOAD */
+          <div style={{
+            background: 'linear-gradient(135deg, #ff6b6b, #ff4757)',
+            borderRadius: '18px',
+            padding: '18px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            boxShadow: '0 6px 18px rgba(255, 71, 87, 0.28)',
+            color: 'white',
+            transition: 'all 0.3s ease-in-out'
+          }}>
+            <div style={{ flex: 1, paddingRight: '10px', textAlign: 'left' }}>
+              <span style={{ fontSize: '0.66rem', fontWeight: '900', letterSpacing: '0.6px', textTransform: 'uppercase', background: 'rgba(255,255,255,0.22)', padding: '2px 8px', borderRadius: '6px', display: 'inline-block', marginBottom: '6px' }}>
+                ⚡ AI SMART SCAN
+              </span>
+              <h3 style={{ margin: '0 0 6px 0', fontSize: '1.15rem', fontWeight: '800' }}>Have a list? Upload Parchi</h3>
+              <p style={{ margin: '0 0 14px 0', fontSize: '0.8rem', opacity: '0.95', lineHeight: '1.4' }}>
+                Snap your handwritten list — AI reads it with smart alternatives & 1-tap cart add.
+              </p>
+              <button onClick={handleUploadClick} style={{ backgroundColor: '#ffffff', color: '#ff4757', border: 'none', borderRadius: '10px', padding: '10px 16px', fontWeight: '900', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}>
+                <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" strokeWidth="2.5" fill="none">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                  <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+                Upload Now
+              </button>
+            </div>
+            <div style={{ fontSize: '3.8rem', lineHeight: '1', transform: 'rotate(8deg)', filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.15))' }}>🧾</div>
+          </div>
+        ) : (
+          /* SLIDE 2: HYPERLOCAL HOME DELIVERY */
+          <div style={{
+            background: 'linear-gradient(135deg, #059669 0%, #10b981 60%, #047857 100%)',
+            borderRadius: '18px',
+            padding: '18px',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            boxShadow: '0 6px 18px rgba(16, 185, 129, 0.28)',
+            color: 'white',
+            transition: 'all 0.3s ease-in-out'
+          }}>
+            <div style={{ flex: 1, paddingRight: '10px', textAlign: 'left' }}>
+              <span style={{ fontSize: '0.66rem', fontWeight: '900', letterSpacing: '0.6px', textTransform: 'uppercase', background: 'rgba(255,255,255,0.25)', padding: '2px 8px', borderRadius: '6px', display: 'inline-block', marginBottom: '6px' }}>
+                🛵 LOCAL HOME DELIVERY
+              </span>
+              <h3 style={{ margin: '0 0 6px 0', fontSize: '1.18rem', fontWeight: '900', letterSpacing: '-0.3px' }}>
+                Delivery in ~{deliveryInfo.mins || 30} mins!
+              </h3>
+              <p style={{ margin: '0 0 14px 0', fontSize: '0.8rem', opacity: '0.95', lineHeight: '1.4' }}>
+                Safe 4-Digit Handover OTP • GPS accurate directions • Straight from your local shop.
+              </p>
+              <button
+                onClick={() => {
+                  window.scrollBy({ top: 380, behavior: 'smooth' });
+                }}
+                style={{ backgroundColor: '#ffffff', color: '#059669', border: 'none', borderRadius: '10px', padding: '10px 16px', fontWeight: '900', fontSize: '0.9rem', display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', boxShadow: '0 2px 8px rgba(0,0,0,0.12)' }}
+              >
+                <span>Order for Delivery 🛵</span>
+              </button>
+            </div>
+            <div style={{ fontSize: '3.8rem', lineHeight: '1', transform: 'rotate(-4deg)', filter: 'drop-shadow(0 4px 10px rgba(0,0,0,0.15))' }}>🛵</div>
+          </div>
+        )}
       </div>
+
+      {/* 🔘 SLIDER DOT INDICATORS (Visible when delivery is active) */}
+      {deliveryInfo?.active && (
+        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '6px', marginBottom: '22px' }}>
+          <button
+            type="button"
+            onClick={() => setActiveSlide(0)}
+            aria-label="Parchi slide"
+            style={{
+              width: activeSlide === 0 ? '22px' : '7px',
+              height: '7px',
+              borderRadius: '999px',
+              backgroundColor: activeSlide === 0 ? '#ff4757' : '#cbd5e1',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              transition: 'all 0.25s ease'
+            }}
+          />
+          <button
+            type="button"
+            onClick={() => setActiveSlide(1)}
+            aria-label="Delivery slide"
+            style={{
+              width: activeSlide === 1 ? '22px' : '7px',
+              height: '7px',
+              borderRadius: '999px',
+              backgroundColor: activeSlide === 1 ? '#10b981' : '#cbd5e1',
+              border: 'none',
+              padding: 0,
+              cursor: 'pointer',
+              transition: 'all 0.25s ease'
+            }}
+          />
+        </div>
+      )}
 
       {isExtracting && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(4px)', zIndex: 2147483646, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>

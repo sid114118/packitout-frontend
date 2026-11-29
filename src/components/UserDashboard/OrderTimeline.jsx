@@ -5,20 +5,26 @@ import React from 'react';
 const stageOf = (status) => {
   const s = (status || "").toLowerCase();
   if (s.includes("cancel")) return "cancelled";
+  if (s.includes("out for delivery") || s.includes("out_for_delivery")) return "out_for_delivery";
   if (s.includes("deliver") || s.includes("✅") || s.includes("🎉")) return "delivered";
   if (s.includes("ready")) return "ready";
   if (s.includes("pack")) return "packing";
   return "placed";
 };
 
-const STAGES = [
+const PICKUP_STAGES = [
   { key: "placed",    label: "Order Placed",      icon: "📝" },
   { key: "packing",   label: "Packing",           icon: "📦" },
   { key: "ready",     label: "Ready to Collect",  icon: "🛍️" },
   { key: "delivered", label: "Picked Up",         icon: "✅" },
 ];
 
-const stageIndex = (key) => STAGES.findIndex(s => s.key === key);
+const DELIVERY_STAGES = [
+  { key: "placed",            label: "Order Placed",     icon: "📝" },
+  { key: "packing",           label: "Packing Items",    icon: "📦" },
+  { key: "out_for_delivery",  label: "Out for Delivery", icon: "🛵" },
+  { key: "delivered",         label: "Delivered",        icon: "✅" },
+];
 
 const fmtTime = (d) => {
   if (!d) return "";
@@ -38,9 +44,11 @@ const timestampForStage = (history, stageKey, fallbackCreatedAt) => {
 export default function OrderTimeline({ order }) {
   if (!order) return null;
 
+  const isDelivery = order.fulfillmentType === 'DELIVERY';
+  const STAGES = isDelivery ? DELIVERY_STAGES : PICKUP_STAGES;
   const currentStage = stageOf(order.status);
   const isCancelled = currentStage === "cancelled";
-  const currentIdx = isCancelled ? -1 : stageIndex(currentStage);
+  const currentIdx = isCancelled ? -1 : STAGES.findIndex(s => s.key === currentStage);
 
   if (isCancelled) {
     const cancelTs = timestampForStage(order.statusHistory, "cancelled", null);

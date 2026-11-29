@@ -112,6 +112,66 @@ export default function ShopsTab({ shops, shopForm, setShopForm, handleShopSubmi
             />
             <span style={{ fontWeight: 'bold', color: '#065f46' }}>⚡ Enable Fast Counter POS Billing (Walk-in Counter Billing + Offline-to-Online Customer Converter)</span>
           </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', ...inputStyle, gridColumn: '1 / -1', backgroundColor: shopForm.deliveryEnabledByAdmin ? '#f0fdf4' : '#fff', borderColor: shopForm.deliveryEnabledByAdmin ? '#16a34a' : '#cbd5e1' }}>
+            <input 
+              type="checkbox" 
+              checked={shopForm.deliveryEnabledByAdmin || false} 
+              onChange={e => setShopForm({...shopForm, deliveryEnabledByAdmin: e.target.checked})} 
+              style={{ transform: 'scale(1.2)' }}
+            />
+            <span style={{ fontWeight: 'bold', color: '#166534' }}>🛵 Allow Home Delivery Feature (Admin Verified & Approved)</span>
+          </label>
+
+          {shopForm.deliveryEnabledByAdmin && (
+            <div style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', background: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+              <div>
+                <label style={{ fontSize: '0.78rem', fontWeight: 'bold', color: '#475569', display: 'block', marginBottom: '4px' }}>Min Order for Delivery (₹)</label>
+                <input 
+                  type="number" 
+                  min="0"
+                  value={shopForm.deliveryMinOrder ?? 0}
+                  onChange={e => setShopForm({...shopForm, deliveryMinOrder: Number(e.target.value) || 0})}
+                  style={inputStyle}
+                  placeholder="e.g. 199"
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '0.78rem', fontWeight: 'bold', color: '#475569', display: 'block', marginBottom: '4px' }}>Delivery Fee (₹)</label>
+                <input 
+                  type="number" 
+                  min="0"
+                  value={shopForm.deliveryFee ?? 0}
+                  onChange={e => setShopForm({...shopForm, deliveryFee: Number(e.target.value) || 0})}
+                  style={inputStyle}
+                  placeholder="0 for free"
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '0.78rem', fontWeight: 'bold', color: '#475569', display: 'block', marginBottom: '4px' }}>Max Distance (KM)</label>
+                <input 
+                  type="number" 
+                  min="1"
+                  max="20"
+                  value={shopForm.deliveryMaxDistanceKm ?? 3}
+                  onChange={e => setShopForm({...shopForm, deliveryMaxDistanceKm: Number(e.target.value) || 3})}
+                  style={inputStyle}
+                  placeholder="e.g. 3"
+                />
+              </div>
+              <div>
+                <label style={{ fontSize: '0.78rem', fontWeight: 'bold', color: '#475569', display: 'block', marginBottom: '4px' }}>Estimated Time (Mins)</label>
+                <input 
+                  type="number" 
+                  min="5"
+                  value={shopForm.deliveryEstimatedMins ?? 30}
+                  onChange={e => setShopForm({...shopForm, deliveryEstimatedMins: Number(e.target.value) || 30})}
+                  style={inputStyle}
+                  placeholder="e.g. 30"
+                />
+              </div>
+            </div>
+          )}
         </div>
 
         <button 
@@ -151,6 +211,7 @@ export default function ShopsTab({ shops, shopForm, setShopForm, handleShopSubmi
         {shops.map(shop => {
           const isTogglingScanner = togglingKey === `${shop._id}_canUseBarcodeScanner`;
           const isTogglingPos = togglingKey === `${shop._id}_canUseCounterPos`;
+          const isTogglingDelivery = togglingKey === `${shop._id}_deliveryEnabledByAdmin`;
           return (
             <div key={shop._id} style={{ backgroundColor: 'white', padding: '15px', borderRadius: '10px', boxShadow: '0 2px 4px rgba(0,0,0,0.05)', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
               <div>
@@ -209,6 +270,37 @@ export default function ShopsTab({ shops, shopForm, setShopForm, handleShopSubmi
                       }}
                     >
                       {isTogglingPos ? '...' : (shop.canUseCounterPos ? 'Turn OFF' : 'Enable ⚡')}
+                    </button>
+                  </div>
+
+                  {/* 1-Click Home Delivery Toggle */}
+                  <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '6px', borderTop: '1px dashed #e2e8f0' }}>
+                    <div>
+                      <span style={{ fontWeight: 'bold', color: shop.deliveryEnabledByAdmin ? '#166534' : '#64748b', fontSize: '0.82rem' }}>
+                        🛵 Delivery: {shop.deliveryEnabledByAdmin ? 'ALLOWED' : 'DISABLED'}
+                      </span>
+                      {shop.deliveryEnabledByAdmin && (
+                        <div style={{ fontSize: '0.7rem', color: shop.deliveryActive ? '#16a34a' : '#d97706', fontWeight: 'bold' }}>
+                          {shop.deliveryActive ? '🟢 Live (Shop Active)' : '🟡 Paused (Shop OFF)'}
+                        </div>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isTogglingDelivery}
+                      onClick={() => handleQuickTogglePermission(shop, 'deliveryEnabledByAdmin', '🛵 Home Delivery')}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        fontWeight: 'bold',
+                        fontSize: '0.75rem',
+                        cursor: isTogglingDelivery ? 'wait' : 'pointer',
+                        backgroundColor: shop.deliveryEnabledByAdmin ? '#fee2e2' : '#dcfce7',
+                        color: shop.deliveryEnabledByAdmin ? '#b91c1c' : '#15803d',
+                      }}
+                    >
+                      {isTogglingDelivery ? '...' : (shop.deliveryEnabledByAdmin ? 'Disable 🛵' : 'Allow 🛵')}
                     </button>
                   </div>
                 </div>

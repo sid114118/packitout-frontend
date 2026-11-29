@@ -572,6 +572,41 @@ export default function ShopDashboard({ user, onExit }) {
             ⚙️
           </button>
 
+          {shopData.deliveryEnabledByAdmin && (
+            <button
+              onClick={async () => {
+                const nextDelivery = !shopData.deliveryActive;
+                setShopData(prev => ({ ...prev, deliveryActive: nextDelivery }));
+                try {
+                  const res = await shopFetch(shopData, `/shops/${shopData._id}`, {
+                    method: 'PATCH',
+                    body: JSON.stringify({ deliveryActive: nextDelivery }),
+                  });
+                  if (res.ok) {
+                    const updated = await res.json();
+                    mergeSlimShop(updated);
+                    toast(nextDelivery ? '🛵 Delivery Active for Customers!' : '⏸️ Delivery Paused for Customers', 'info');
+                  }
+                } catch {
+                  setShopData(prev => ({ ...prev, deliveryActive: !nextDelivery }));
+                }
+              }}
+              title="Toggle Delivery Active/Paused"
+              style={{
+                padding: '6px 12px',
+                borderRadius: '20px',
+                fontWeight: 'bold',
+                border: 'none',
+                cursor: 'pointer',
+                backgroundColor: shopData.deliveryActive ? '#dcfce7' : '#fee2e2',
+                color: shopData.deliveryActive ? '#15803d' : '#b91c1c',
+                fontSize: '0.78rem',
+              }}
+            >
+              {shopData.deliveryActive ? '🛵 DELIV: ON' : '🛵 DELIV: OFF'}
+            </button>
+          )}
+
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '4px' }}>
             <button onClick={toggleShopStatus} style={{ padding: '6px 12px', borderRadius: '20px', fontWeight: 'bold', border: 'none', cursor: 'pointer', backgroundColor: shopData.isOpen ? '#d1fae5' : '#fee2e2', color: shopData.isOpen ? '#059669' : '#b91c1c' }} >
               {shopData.isOpen ? '🟢 OPEN' : '🔴 CLOSED'}
