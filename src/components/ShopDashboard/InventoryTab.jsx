@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import Fuse from 'fuse.js';
 import { useToast, useConfirm, usePrompt } from '../../ui/DialogProvider.jsx';
 import { cdnImage } from '../../utils/cloudinaryUrl.js';
@@ -27,17 +27,12 @@ export default function InventoryTab({
   const [appliedSearch, setAppliedSearch] = useState("");
   const [inventoryFilter, setInventoryFilter] = useState("all"); // 'all' | 'featured' | 'outOfStock'
   const [visibleCount, setVisibleCount] = useState(30);
-  const [visibleAvailableCount, setVisibleAvailableCount] = useState(40);
   const [isUpdatingRank, setIsUpdatingRank] = useState(false);
   const [isAddProductsOpen, setIsAddProductsOpen] = useState(false);
 
   useEffect(() => {
     setVisibleCount(30);
   }, [inventoryFilter, appliedSearch]);
-
-  useEffect(() => {
-    setVisibleAvailableCount(40);
-  }, [searchMaster]);
 
   // States for Inline Price Editing
   const [editingId, setEditingId] = useState(null);
@@ -194,46 +189,159 @@ export default function InventoryTab({
     return new Set(safeInventory.map(i => String(i.product?._id || i.product || '')));
   }, [safeInventory]);
 
-  const [remoteSearchResults, setRemoteSearchResults] = useState(null);
-  const [isSearchingRemote, setIsSearchingRemote] = useState(false);
+  // --- PAGINATED REMAINING CATALOG ITEMS (50 per page, infinite scroll) ---
+  const [availableItems, setAvailableItems] = useState([]);
+  const [availablePage, setAvailablePage] = useState(1);
+  const [availableHasMore, setAvailableHasMore] = useState(false);
+  const [unfilteredMissingTotal, setUnfilteredMissingTotal] = useState(null);
+  const [filteredMissingTotal, setFilteredMissingTotal] = useState(0);
+  const [isLoadingAvailable, setIsLoadingAvailable] = useState(false);
+  const [isLoadingMoreAvailable, setIsLoadingMoreAvailable] = useState(false);
+  const [availableError, setAvailableError] = useState(null);
+  const [locallyAddedIds, setLocallyAddedIds] = useState(() => new Set());
+  const availableReqIdRef = useRef(0);
+  const loadingMoreRef = useRef(false);
+  const availableScrollRef = useRef(null);
 
-  // ⚡ FAST SEARCH: Query server-side across all 5,800+ catalog items on demand
-  useEffect(() => {
-    const q = searchMaster.trim();
-    if (q.length < 2) {
-      setRemoteSearchResults(null);
-      return;
+  const shopId = shopData?._id;
+  const shopSessionToken = shopData?.sessionToken;
+
+  const fetchAvailableProducts = useCallback(async ({ page = 1, q = "", append = false } = {}) => {
+    if (!shopId) return;
+    if (append && loadingMoreRef.current) return;
+
+    const reqId = ++availableReqIdRef.current;
+    if (append) {
+      loadingMoreRef.current = true;
+      setIsLoadingMoreAvailable(true);
+    } else {
+      loadingMoreRef.current = false;
+      setIsLoadingAvailable(true);
+      setAvailableError(null);
     }
-    const timer = setTimeout(async () => {
-      setIsSearchingRemote(true);
-      try {
-        const res = await fetch(`${BASE_URL}/master-products?q=${encodeURIComponent(q)}&limit=50`);
-        if (res.ok) {
-          const data = await res.json();
-          const items = Array.isArray(data) ? data : (data?.items || []);
-          setRemoteSearchResults(items);
+
+    try {
+      const params = new URLSearchParams({
+        page: String(page),
+        limit: '50',
+      });
+      if (q) params.set('q', q);
+
+      const res = await shopFetch(
+        { sessionToken: shopSessionToken },
+        `/shops/${shopId}/available-master-products?${params.toString()}`
+      );
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || `HTTP ${res.status}`);
+      }
+      const data = await res.json();
+      if (reqId !== availableReqIdRef.current) return;
+
+      const items = Array.isArray(data?.items) ? data.items : [];
+      setAvailableItems(prev => {
+        if (!append) return items;
+        const seen = new Set(prev.map(p => String(p._id)));
+        const next = [...prev];
+        for (const item of items) {
+          if (item?._id && !seen.has(String(item._id))) {
+            seen.add(String(item._id));
+            next.push(item);
+          }
         }
-      } catch {}
-      finally { setIsSearchingRemote(false); }
-    }, 250);
+        return next;
+      });
+      setAvailablePage(data?.page || page);
+      setAvailableHasMore(Boolean(data?.hasMore));
+      const totalMissing = typeof data?.totalMissing === 'number' ? data.totalMissing : items.length;
+      setFilteredMissingTotal(totalMissing);
+      if (!q) {
+        setUnfilteredMissingTotal(totalMissing);
+        if (!append) setLocallyAddedIds(new Set());
+      }
+    } catch (err) {
+      if (reqId !== availableReqIdRef.current) return;
+      if (!append) {
+        setAvailableError(err.message || 'Failed to load remaining products');
+      } else {
+        toast(err.message || 'Failed to load more products', 'error');
+      }
+    } finally {
+      if (append) loadingMoreRef.current = false;
+      if (reqId === availableReqIdRef.current) {
+        setIsLoadingAvailable(false);
+        setIsLoadingMoreAvailable(false);
+      }
+    }
+  }, [shopId, shopSessionToken, toast]);
+
+  useEffect(() => {
+    if (!isAddProductsOpen) return;
+    const q = searchMaster.trim();
+    const delay = q ? 250 : 0;
+    const timer = setTimeout(() => {
+      if (availableScrollRef.current) {
+        availableScrollRef.current.scrollTop = 0;
+      }
+      fetchAvailableProducts({ page: 1, q, append: false });
+    }, delay);
     return () => clearTimeout(timer);
-  }, [searchMaster]);
+  }, [isAddProductsOpen, searchMaster, fetchAvailableProducts]);
 
   const availableToAdd = useMemo(() => {
     return safeCatalog.filter(m => m && !shopProductIdSet.has(String(m._id)));
   }, [safeCatalog, shopProductIdSet]);
 
-  // ⚡ FAST TOKENIZED MASTER CATALOG SEARCH
-  const filteredAvailable = useMemo(() => {
-    const pool = (remoteSearchResults !== null) ? remoteSearchResults : safeCatalog;
-    const candidates = pool.filter(m => m && !shopProductIdSet.has(String(m._id)));
-    if (!searchMaster.trim()) return candidates;
-    const tokens = searchMaster.toLowerCase().trim().split(/\s+/);
-    return candidates.filter(m => {
-      const text = `${m.name || ''} ${m.brand || ''} ${m.category || ''} ${m.barcode || ''}`.toLowerCase();
-      return tokens.every(t => text.includes(t));
-    });
-  }, [safeCatalog, remoteSearchResults, searchMaster, shopProductIdSet]);
+  const displayedAvailable = useMemo(() => {
+    return availableItems.filter(
+      m => m && m._id && !shopProductIdSet.has(String(m._id)) && !locallyAddedIds.has(String(m._id))
+    );
+  }, [availableItems, shopProductIdSet, locallyAddedIds]);
+
+  const remainingCatalogCount = unfilteredMissingTotal !== null
+    ? Math.max(0, unfilteredMissingTotal - locallyAddedIds.size)
+    : (masterCatalogTotal > 0
+        ? Math.max(0, masterCatalogTotal - shopProductIdSet.size)
+        : availableToAdd.length);
+
+  // Auto-load next page if adding items reduced visible cards below viewport fill
+  useEffect(() => {
+    if (
+      isAddProductsOpen &&
+      availableHasMore &&
+      !isLoadingAvailable &&
+      !isLoadingMoreAvailable &&
+      displayedAvailable.length > 0 &&
+      displayedAvailable.length < 15
+    ) {
+      fetchAvailableProducts({
+        page: availablePage + 1,
+        q: searchMaster.trim(),
+        append: true,
+      });
+    }
+  }, [
+    isAddProductsOpen,
+    availableHasMore,
+    isLoadingAvailable,
+    isLoadingMoreAvailable,
+    displayedAvailable.length,
+    availablePage,
+    searchMaster,
+    fetchAvailableProducts,
+  ]);
+
+  const handleAvailableScroll = (e) => {
+    if (!availableHasMore || isLoadingAvailable || isLoadingMoreAvailable) return;
+    const el = e.currentTarget;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < 120) {
+      fetchAvailableProducts({
+        page: availablePage + 1,
+        q: searchMaster.trim(),
+        append: true,
+      });
+    }
+  };
 
   // ⚡ FAST TOKENIZED INVENTORY SEARCH WITH FILTER TABS
   const filteredInventory = useMemo(() => {
@@ -545,6 +653,10 @@ export default function InventoryTab({
       const data = await response.json();
       if (response.ok) {
         toast(data.message || 'Inventory imported!');
+        setAvailableItems([]);
+        setAvailableHasMore(false);
+        setUnfilteredMissingTotal(0);
+        setFilteredMissingTotal(0);
         if (onInventoryRefresh) await onInventoryRefresh();
       } else {
         toast(data.error || 'Import failed', 'error');
@@ -920,7 +1032,7 @@ export default function InventoryTab({
         >
           <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
             <span>➕</span>
-            <span>Add New Products to Store ({isCatalogLoading ? 'Loading…' : `${availableToAdd.length} catalog items`})</span>
+            <span>Add New Products to Store ({(isCatalogLoading && masterCatalogTotal === 0) ? 'Loading…' : `${remainingCatalogCount} remaining`})</span>
           </span>
           <span style={{ fontSize: '0.8rem', backgroundColor: 'rgba(255,255,255,0.2)', padding: '4px 10px', borderRadius: '20px' }}>
             {isAddProductsOpen ? '▲ Collapse' : '▼ Tap to Open'}
@@ -929,24 +1041,26 @@ export default function InventoryTab({
 
         {isAddProductsOpen && (
           <div style={{ padding: '16px' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', gap: '10px', flexWrap: 'wrap' }}>
               <div style={{ fontSize: '0.85rem', color: '#0369a1', fontWeight: '700' }}>
-                Browse master catalog or bulk import into your store
+                {searchMaster.trim()
+                  ? `Showing ${displayedAvailable.length} of ${filteredMissingTotal} matching unadded items`
+                  : `Showing ${displayedAvailable.length} of ${remainingCatalogCount} remaining catalog items`}
               </div>
 
               {/* ⚡ THE BULK IMPORT BUTTON ⚡ */}
               <button
                 onClick={handleBulkImport}
-                disabled={isImporting || isCatalogLoading || availableToAdd.length === 0}
+                disabled={isImporting || remainingCatalogCount === 0}
                 style={{
-                  backgroundColor: (isImporting || isCatalogLoading || availableToAdd.length === 0) ? '#94a3b8' : '#0f172a',
+                  backgroundColor: (isImporting || remainingCatalogCount === 0) ? '#94a3b8' : '#0f172a',
                   color: '#fff',
                   padding: '8px 12px',
                   borderRadius: '8px',
                   fontWeight: '800',
                   fontSize: '0.8rem',
                   border: 'none',
-                  cursor: (isImporting || isCatalogLoading || availableToAdd.length === 0) ? 'not-allowed' : 'pointer',
+                  cursor: (isImporting || remainingCatalogCount === 0) ? 'not-allowed' : 'pointer',
                   display: 'flex',
                   alignItems: 'center',
                   boxShadow: '0 4px 10px rgba(0,0,0,0.1)'
@@ -959,134 +1073,55 @@ export default function InventoryTab({
             {/* Search Master Catalog */}
             <input
               type="text"
-              placeholder="🔍 Search master catalog (e.g., Milk, Lay's)..."
+              placeholder="🔍 Search remaining master catalog (e.g., Milk, Lay's)..."
               value={searchMaster}
               onChange={(e) => setSearchMaster(e.target.value)}
               style={searchInputStyle}
             />
 
-            {isCatalogLoading ? (
+            {isLoadingAvailable ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '30px 10px', gap: '10px', color: '#0284c7' }}>
                 <div className="pio-spinner" style={{ width: '28px', height: '28px', border: '3px solid #bae6fd', borderTopColor: '#0284c7', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
-                <span style={{ fontSize: '0.88rem', fontWeight: '600' }}>Loading master catalog...</span>
+                <span style={{ fontSize: '0.88rem', fontWeight: '600' }}>Loading remaining products...</span>
               </div>
-            ) : catalogError ? (
+            ) : availableError ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px 10px', gap: '10px', textAlign: 'center' }}>
-                <span style={{ fontSize: '0.88rem', color: '#dc2626', fontWeight: '600' }}>⚠️ Could not load master catalog ({catalogError})</span>
+                <span style={{ fontSize: '0.88rem', color: '#dc2626', fontWeight: '600' }}>⚠️ Could not load remaining products ({availableError})</span>
                 <button
-                  onClick={() => fetchMasterCatalog && fetchMasterCatalog()}
+                  type="button"
+                  onClick={() => fetchAvailableProducts({ page: 1, q: searchMaster.trim(), append: false })}
                   style={{ padding: '8px 18px', backgroundColor: '#0284c7', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '700', cursor: 'pointer', fontSize: '0.85rem' }}
                 >
-                  🔄 Retry Catalog
+                  🔄 Retry
                 </button>
               </div>
-            ) : searchMaster.trim() ? (
-              filteredAvailable.length === 0 ? (
-                <div style={{ fontSize: '0.88rem', color: '#64748b', marginTop: '15px', fontWeight: '600', textAlign: 'center' }}>No unadded products found matching "{searchMaster}".</div>
+            ) : displayedAvailable.length === 0 ? (
+              searchMaster.trim() ? (
+                <div style={{ fontSize: '0.88rem', color: '#64748b', marginTop: '15px', fontWeight: '600', textAlign: 'center' }}>
+                  No unadded products found matching "{searchMaster}".
+                </div>
               ) : (
-                <>
-                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '10px', marginTop: '10px', maxHeight: '280px', overflowY: 'auto', paddingRight: '5px' }}>
-                    {filteredAvailable.slice(0, visibleAvailableCount).map(m => (
-                      <div key={m._id} style={{ backgroundColor: 'white', padding: '10px', borderRadius: '12px', border: '1px solid #bae6fd', textAlign: 'center', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-
-                        {/* Product Info */}
-                        <div style={{ marginBottom: '10px' }}>
-                          <div style={{ fontSize: '24px', marginBottom: '5px' }}>{m.image ? <img src={cdnImage(m.image, 100)} alt="" loading="lazy" decoding="async" style={{ height: '30px', objectFit: 'contain' }} /> : m.emoji}</div>
-                          <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#0f172a', lineHeight: '1.2', height: '30px', overflow: 'hidden' }}>{m.name}</div>
-                          <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '4px', fontWeight: '600' }}>MRP: ₹{m.mrp}</div>
-                        </div>
-
-                        {/* Inline Add Action */}
-                        {addingId === m._id ? (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                            <input type="number" placeholder={`₹${m.mrp}`} value={tempPrice} onChange={e => setTempPrice(e.target.value)} style={{ padding: '6px', borderRadius: '6px', border: '2px solid #0284c7', outline: 'none', fontSize: '0.9rem', textAlign: 'center', fontWeight: 'bold' }} autoFocus />
-                            <div style={{ display: 'flex', gap: '5px' }}>
-                              <button onClick={() => setAddingId(null)} style={{ flex: 1, padding: '6px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>❌</button>
-                              <button
-                                onClick={async () => {
-                                  await handleInventoryUpdate(m._id, tempPrice || m.mrp, true);
-                                  if (onInventoryRefresh) onInventoryRefresh();
-                                  setAddingId(null);
-                                  setTempPrice("");
-                                }}
-                                style={{ flex: 1, padding: '6px', backgroundColor: '#0284c7', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>
-                                Save
-                              </button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
-                            <button onClick={() => { setAddingId(m._id); setTempPrice(m.mrp); }} style={{ width: '100%', padding: '8px 6px', backgroundColor: '#e0f2fe', color: '#0284c7', border: 'none', borderRadius: '8px', fontWeight: '800', cursor: 'pointer' }}>
-                              + Add to Store
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleOpenVariantModal(m)}
-                              style={{
-                                width: '100%',
-                                padding: '5px 4px',
-                                backgroundColor: '#f8fafc',
-                                color: '#0369a1',
-                                border: '1px dashed #7dd3fc',
-                                borderRadius: '6px',
-                                fontSize: '0.72rem',
-                                fontWeight: '700',
-                                cursor: 'pointer'
-                              }}
-                              title="Add this product with different weight, pack size, or price (e.g. 35g for ₹10)"
-                            >
-                              ⚖️ Different Size?
-                            </button>
-                          </div>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                  {filteredAvailable.length > visibleAvailableCount && (
-                    <button
-                      type="button"
-                      onClick={() => setVisibleAvailableCount(prev => prev + 40)}
-                      style={{
-                        width: '100%',
-                        marginTop: '10px',
-                        padding: '8px',
-                        backgroundColor: '#e0f2fe',
-                        color: '#0369a1',
-                        border: '1px solid #7dd3fc',
-                        borderRadius: '8px',
-                        fontWeight: '800',
-                        fontSize: '0.82rem',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      Show More Available Products ({filteredAvailable.length - visibleAvailableCount} more)
-                    </button>
-                  )}
-                </>
+                <div style={{ fontSize: '0.9rem', color: '#0284c7', marginTop: '15px', fontWeight: 'bold', textAlign: 'center' }}>
+                  🎉 You have added every available product! ({masterCatalogTotal || shopProductIdSet.size} items)
+                </div>
               )
-            ) : (masterCatalogTotal > 0 && shopProductIdSet.size >= masterCatalogTotal) ? (
-              <div style={{ fontSize: '0.9rem', color: '#0284c7', marginTop: '15px', fontWeight: 'bold', textAlign: 'center' }}>🎉 You have added every available product! ({masterCatalogTotal} items)</div>
-            ) : availableToAdd.length === 0 ? (
-              <div style={{ fontSize: '0.88rem', color: '#475569', marginTop: '15px', textAlign: 'center', backgroundColor: '#f0f9ff', padding: '14px', borderRadius: '10px', border: '1px solid #bae6fd' }}>
-                <span style={{ fontWeight: '700', color: '#0369a1' }}>All suggested quick-pick items are already in your store!</span>
-                <div style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '4px' }}>
-                  Your store has <b>{shopProductIdSet.size}</b> items out of <b>{masterCatalogTotal || '5,900+'}</b> products in the master catalog.
-                </div>
-                <div style={{ fontSize: '0.8rem', color: '#0284c7', marginTop: '6px', fontWeight: '600' }}>
-                  🔍 Search in the box above to find and add any remaining product.
-                </div>
-              </div>
             ) : (
               <>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '10px', marginTop: '10px', maxHeight: '280px', overflowY: 'auto', paddingRight: '5px' }}>
-                  {filteredAvailable.slice(0, visibleAvailableCount).map(m => (
+                <div
+                  ref={availableScrollRef}
+                  onScroll={handleAvailableScroll}
+                  style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: '10px', marginTop: '10px', maxHeight: '340px', overflowY: 'auto', paddingRight: '5px' }}
+                >
+                  {displayedAvailable.map(m => (
                     <div key={m._id} style={{ backgroundColor: 'white', padding: '10px', borderRadius: '12px', border: '1px solid #bae6fd', textAlign: 'center', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
 
                       {/* Product Info */}
                       <div style={{ marginBottom: '10px' }}>
                         <div style={{ fontSize: '24px', marginBottom: '5px' }}>{m.image ? <img src={cdnImage(m.image, 100)} alt="" loading="lazy" decoding="async" style={{ height: '30px', objectFit: 'contain' }} /> : m.emoji}</div>
                         <div style={{ fontSize: '0.8rem', fontWeight: 'bold', color: '#0f172a', lineHeight: '1.2', height: '30px', overflow: 'hidden' }}>{m.name}</div>
-                        <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '4px', fontWeight: '600' }}>MRP: ₹{m.mrp}</div>
+                        <div style={{ fontSize: '0.72rem', color: '#64748b', marginTop: '4px', fontWeight: '600' }}>
+                          {m.qnty ? `${m.qnty} • ` : ''}MRP: ₹{m.mrp}
+                        </div>
                       </div>
 
                       {/* Inline Add Action */}
@@ -1097,10 +1132,17 @@ export default function InventoryTab({
                             <button onClick={() => setAddingId(null)} style={{ flex: 1, padding: '6px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>❌</button>
                             <button
                               onClick={async () => {
-                                await handleInventoryUpdate(m._id, tempPrice || m.mrp, true);
-                                if (onInventoryRefresh) onInventoryRefresh();
+                                const itemId = String(m._id);
+                                const priceToSave = tempPrice || m.mrp;
+                                setLocallyAddedIds(prev => {
+                                  const next = new Set(prev);
+                                  next.add(itemId);
+                                  return next;
+                                });
                                 setAddingId(null);
                                 setTempPrice("");
+                                await handleInventoryUpdate(m._id, priceToSave, true);
+                                if (onInventoryRefresh) onInventoryRefresh();
                               }}
                               style={{ flex: 1, padding: '6px', backgroundColor: '#0284c7', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>
                               Save
@@ -1134,11 +1176,19 @@ export default function InventoryTab({
                       )}
                     </div>
                   ))}
+
+                  {isLoadingMoreAvailable && (
+                    <div style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px', padding: '12px', color: '#0284c7', fontSize: '0.82rem', fontWeight: '700' }}>
+                      <div className="pio-spinner" style={{ width: '18px', height: '18px', border: '2.5px solid #bae6fd', borderTopColor: '#0284c7', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
+                      <span>Loading more remaining products...</span>
+                    </div>
+                  )}
                 </div>
-                {filteredAvailable.length > visibleAvailableCount && (
+
+                {availableHasMore && !isLoadingMoreAvailable && (
                   <button
                     type="button"
-                    onClick={() => setVisibleAvailableCount(prev => prev + 40)}
+                    onClick={() => fetchAvailableProducts({ page: availablePage + 1, q: searchMaster.trim(), append: true })}
                     style={{
                       width: '100%',
                       marginTop: '10px',
@@ -1152,7 +1202,7 @@ export default function InventoryTab({
                       cursor: 'pointer'
                     }}
                   >
-                    Show More Catalog Items ({filteredAvailable.length - visibleAvailableCount} more)
+                    Scroll down or tap to load more ({Math.max(0, filteredMissingTotal - availableItems.length)} more)
                   </button>
                 )}
               </>
@@ -1509,7 +1559,18 @@ export default function InventoryTab({
                   <button
                     onClick={async () => {
                       if (await confirmDialog({ title: 'Remove Item?', message: 'Are you sure you want to remove this item from your store?', confirmText: 'Yes, Remove', danger: true })) {
-                        handleInventoryRemove(item.product._id);
+                        const removedId = String(item.product._id);
+                        await handleInventoryRemove(item.product._id);
+                        setLocallyAddedIds(prev => {
+                          if (!prev.has(removedId)) return prev;
+                          const next = new Set(prev);
+                          next.delete(removedId);
+                          return next;
+                        });
+                        setUnfilteredMissingTotal(prev => (prev !== null ? prev + 1 : prev));
+                        if (isAddProductsOpen) {
+                          fetchAvailableProducts({ page: 1, q: searchMaster.trim(), append: false });
+                        }
                       }
                     }}
                     style={{
