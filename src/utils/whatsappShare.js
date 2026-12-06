@@ -285,6 +285,47 @@ export function buildCustomerToShopWhatsApp(order, customerUser) {
   return sanitizeWhatsAppText(lines.join('\n'));
 }
 
+export function buildParchiBillWhatsApp(parchi, shopData = {}) {
+  const bill = parchi?.bill || {};
+  const shopId = shopData?._id || parchi?.shopId || '';
+  const pincode = shopData?.pincode || '';
+  const shopName = bill.shopName || shopData?.name || 'Your Local Store';
+  const customerName = parchi?.customerName || 'Customer';
+  const items = Array.isArray(bill.items) ? bill.items : [];
+  const itemsText = formatOrderItemsList(items);
+  const totalUnits = items.reduce((s, i) => s + (Number(i?.qty) || 1), 0);
+  const totalAmount = Number(bill.totalAmount || 0);
+  const shopUpiId = bill.shopUpiId || shopData?.upiId || '';
+  const storeUrl = getShopStorefrontUrl(shopId, pincode);
+
+  const lines = [
+    `📋 *DIGITAL PARCHI BILL*`,
+    `🏪 *${shopName}*`,
+    ``,
+    `Namaste *${customerName}* ji! 🙏`,
+    `Your parchi bill is ready:`,
+    ``,
+    `🛒 *Items (${totalUnits}):*`,
+    itemsText,
+    ``,
+    `💰 *Total Bill: ₹${totalAmount}*`,
+  ];
+
+  if (shopUpiId) {
+    lines.push(`📲 *UPI ID:* ${shopUpiId}`);
+  }
+
+  if (storeUrl) {
+    lines.push(
+      ``,
+      `✅ *Open PackItOut (My Parchi Bills) to Pay via UPI or Choose Pay on Pickup:*`,
+      storeUrl
+    );
+  }
+
+  return sanitizeWhatsAppText(lines.join('\n'));
+}
+
 export function openWhatsAppChat(rawPhone, messageText, targetWindow = null) {
   const url = getWhatsAppUrl(rawPhone, messageText);
   if (typeof window === 'undefined') return;

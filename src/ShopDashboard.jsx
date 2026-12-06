@@ -19,6 +19,7 @@ import KhataTab from './components/ShopDashboard/KhataTab.jsx';
 import { cdnImage } from './utils/cloudinaryUrl.js';
 import { shopFetch, BASE_URL } from './utils/api.js';
 import { playArrivalBell } from './utils/orderAlarm.js';
+import { buildParchiBillWhatsApp, openWhatsAppChat } from './utils/whatsappShare.js';
 
 // ⚡ PERFORMANCE: Cache only lightweight item fields in sessionStorage (<50KB)
 // instead of serializing 6+ MB of full MongoDB BSON documents which blocks the main thread.
@@ -29,6 +30,8 @@ const cacheSlimInventory = (shopId, inventory) => {
       product: {
         _id: item?.product?._id || item?.product,
         name: item?.product?.name,
+        brand: item?.product?.brand,
+        qnty: item?.product?.qnty,
         mrp: item?.product?.mrp,
         image: item?.product?.image,
         category: item?.product?.category,
@@ -482,11 +485,19 @@ export default function ShopDashboard({ user, onExit }) {
   // the customer gets a quote with a UPI-or-Pay-on-pickup choice — does NOT
   // create an order directly. The order is only created once the customer
   // accepts the bill on their side.
-  const handleSendBill = async () => {
+  const handleSendBill = async (overridePhone = '') => {
     if (!shopData.upiId || !shopData.upiId.includes('@')) {
       toast("Add your UPI ID in shop profile first so customers can pay you.", 'error');
-      return;
+      return false;
     }
+    if (!selectedParchi?._id || parchiBill.length === 0) return false;
+
+    // Synchronously open target tab during click gesture so popup blockers don't block WhatsApp redirect
+    let waWindow = null;
+    try {
+      waWindow = window.open('about:blank', '_blank');
+    } catch {}
+
     try {
       const res = await shopFetch(shopData, `/parchis/${selectedParchi._id}/send-bill`, {
         method: "POST",
@@ -496,17 +507,47 @@ export default function ShopDashboard({ user, onExit }) {
       });
 
       if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        const fallbackTotal = parchiBill.reduce((s, i) => s + (Number(i.price || 0) * Number(i.qty || 1)), 0);
+        const savedParchi = data?.parchi || {
+          ...selectedParchi,
+          bill: {
+            items: parchiBill,
+            totalAmount: fallbackTotal,
+            shopUpiId: shopData.upiId,
+            shopName: shopData.name,
+          },
+        };
+        const targetPhone = String(
+          overridePhone || data?.customerPhone || selectedParchi?.customerPhone || ''
+        ).trim();
+        const waMessage = buildParchiBillWhatsApp(savedParchi, shopData);
+        openWhatsAppChat(targetPhone, waMessage, waWindow);
+
         setParchiRequests(prev => prev.filter(p => p._id !== selectedParchi._id));
         setSelectedParchi(null);
         setParchiBill([]);
-        toast(`Bill sent to ${selectedParchi.customerName || 'customer'}! Awaiting their payment choice.`);
+        toast(
+          targetPhone
+            ? `Bill sent to ${selectedParchi.customerName || 'customer'} & opening WhatsApp!`
+            : `Bill sent! Opening WhatsApp — select customer to send.`
+        );
+        return true;
       } else {
+        if (waWindow && !waWindow.closed) {
+          try { waWindow.close(); } catch {}
+        }
         const err = await res.json().catch(() => ({}));
         toast(err.error || "Failed to send the bill. Please try again.", 'error');
+        return false;
       }
     } catch (err) {
+      if (waWindow && !waWindow.closed) {
+        try { waWindow.close(); } catch {}
+      }
       console.log(err);
       toast("Something went wrong sending the bill.", 'error');
+      return false;
     }
   };
 
@@ -707,7 +748,7 @@ export default function ShopDashboard({ user, onExit }) {
           />
         )}
         {activeTab === "orders" && <OrdersTab orders={orders} updateOrderStatus={updateOrderStatus} markOrderPaid={markOrderPaid} shopData={shopData} refreshOrders={fetchOrders} />}
-        {activeTab === "parchis" && <ParchiTab parchiRequests={parchiRequests} selectedParchi={selectedParchi} setSelectedParchi={setSelectedParchi} parchiBill={parchiBill} setParchiBill={setParchiBill} handleAddToBill={handleAddToBill} handleSendBill={handleSendBill} shopData={shopData} />}
+        {activeTab === "parchis" && <ParchiTab parchiRequests={parchiRequests} selectedParchi={selectedParchi} setSelectedParchi={setSelectedParchi} parchiBill={parchiBill} setParchiBill={setParchiBill} handleAddToBill={handleAddToBill} handleSendBill={handleSendBill} shopData={shopData} isInventoryLoading={isInventoryLoading} />}
         {activeTab === "inventory" && (
           <InventoryTab
             shopData={shopData}
