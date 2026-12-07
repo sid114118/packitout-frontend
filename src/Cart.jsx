@@ -6,7 +6,7 @@ import useScrollToTop from './useScrollToTop';
 import { cdnImage } from './utils/cloudinaryUrl.js';
 import { trackEvent } from './utils/analyticsEngine.js';
 import { userFetch } from './utils/api.js';
-import { detectCurrentPosition } from './utils/geolocation.js';
+import { detectCurrentPosition, reverseGeocode } from './utils/geolocation.js';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
 
@@ -69,6 +69,14 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
         ...prev,
         ...coords,
       }));
+      const geo = await reverseGeocode(coords.latitude, coords.longitude);
+      if (geo) {
+        setNewAddressForm(prev => ({
+          ...prev,
+          line1: prev.line1.trim() ? prev.line1 : (geo.line1 || prev.line1),
+          pincode: prev.pincode.trim() ? prev.pincode : (geo.pincode || prev.pincode),
+        }));
+      }
     } catch (err) {
       alert(err?.message || 'Could not fetch GPS. Please try again.');
     } finally {

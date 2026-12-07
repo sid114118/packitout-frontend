@@ -1,3 +1,5 @@
+import { BASE_URL } from './api.js';
+
 /**
  * Map a GeolocationPositionError to a clear, actionable message.
  */
@@ -61,4 +63,72 @@ export function detectCurrentPosition() {
       { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
     );
   });
+}
+
+function parseNominatimPayload(data) {
+  const addr = data?.address || {};
+  const dedupe = (parts) => {
+    const seen = new Set();
+    const out = [];
+    for (const raw of parts) {
+      const val = String(raw || '').trim();
+      if (!val) continue;
+      const key = val.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(val);
+      }
+    }
+    return out;
+  };
+
+  const street = [addr.house_number, addr.road || addr.pedestrian || addr.residential].filter(Boolean).join(' ');
+  const locality = addr.neighbourhood || addr.suburb || addr.quarter || addr.hamlet || '';
+  const city = addr.city || addr.town || addr.village || addr.county || addr.state_district || '';
+  const state = addr.state || '';
+  const rawPin = String(addr.postcode || '').replace(/\s+/g, '');
+  const pincode = /^\d{6}$/.test(rawPin) ? rawPin : '';
+
+  const line1Parts = dedupe([street, locality, city]);
+  const line2Parts = dedupe([locality, city, state]);
+  const fallbackName = String(data?.display_name || '').split(',').slice(0, 3).map(s => s.trim()).filter(Boolean).join(', ');
+
+  return {
+    line1: line1Parts.join(', ') || fallbackName,
+    line2: line2Parts.join(', '),
+    pincode,
+  };
+}
+
+/**
+ * Resolve latitude/longitude to a human-readable local address via the backend
+ * Nominatim proxy, falling back to OpenStreetMap Nominatim directly if needed.
+ * Returns null on failure so GPS capture never blocks saving an address.
+ *
+ * @param {number} latitude
+ * @param {number} longitude
+ * @returns {Promise<{line1: string, line2: string, pincode: string} | null>}
+ */
+export async function reverseGeocode(latitude, longitude) {
+  if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) return null;
+
+  try {
+    const res = await fetch(`${BASE_URL}/geocode/reverse?lat=${encodeURIComponent(latitude)}&lng=${encodeURIComponent(longitude)}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (data && (data.line1 || data.line2 || data.pincode)) return data;
+    }
+  } catch { /* fall back to direct Nominatim below */ }
+
+  try {
+    const directRes = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(latitude)}&lon=${encodeURIComponent(longitude)}&addressdetails=1&accept-language=en`
+    );
+    if (!directRes.ok) return null;
+    const json = await directRes.json();
+    const parsed = parseNominatimPayload(json);
+    return (parsed.line1 || parsed.line2 || parsed.pincode) ? parsed : null;
+  } catch {
+    return null;
+  }
 }

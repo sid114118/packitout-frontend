@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { userFetch } from '../../utils/api.js';
 import { useToast } from '../../ui/DialogProvider.jsx';
-import { detectCurrentPosition } from '../../utils/geolocation.js';
+import { detectCurrentPosition, reverseGeocode } from '../../utils/geolocation.js';
 
 const EMPTY_FORM = { label: 'Home', line1: '', line2: '', landmark: '', pincode: '', latitude: null, longitude: null, accuracy: null, isDefault: false };
 
@@ -24,6 +24,15 @@ export default function AddressBook({ user }) {
         ...coords,
       }));
       triggerToast(`📍 Exact GPS captured! Accuracy: ~${coords.accuracy}m`, 'success');
+      const geo = await reverseGeocode(coords.latitude, coords.longitude);
+      if (geo) {
+        setForm(prev => ({
+          ...prev,
+          line1: prev.line1.trim() ? prev.line1 : (geo.line1 || prev.line1),
+          line2: prev.line2.trim() ? prev.line2 : (geo.line2 || prev.line2),
+          pincode: prev.pincode.trim() ? prev.pincode : (geo.pincode || prev.pincode),
+        }));
+      }
     } catch (err) {
       triggerToast(err?.message || 'Could not fetch GPS. Please try again.', 'error');
     } finally {
