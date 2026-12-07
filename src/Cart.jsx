@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Payment from './Payment.jsx';
 import PickupTimePicker from './PickupTimePicker.jsx';
 import PhoneCollectModal from './PhoneCollectModal.jsx';
@@ -7,6 +7,7 @@ import { cdnImage } from './utils/cloudinaryUrl.js';
 import { trackEvent } from './utils/analyticsEngine.js';
 import { userFetch } from './utils/api.js';
 import { detectCurrentPosition, reverseGeocode } from './utils/geolocation.js';
+import LocationMapPicker from './components/ui/LocationMapPicker.jsx';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
 
@@ -35,7 +36,10 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
     accuracy: null,
   });
   const [isDetectingGps, setIsDetectingGps] = useState(false);
+  const [showMapPicker, setShowMapPicker] = useState(false);
   const [savingAddress, setSavingAddress] = useState(false);
+  const geocodeTimerRef = useRef(null);
+  const lastAutoGeoRef = useRef({ line1: '', pincode: '' });
 
   const fetchAddresses = useCallback(async () => {
     if (!user?._id) return;
@@ -61,6 +65,27 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
     fetchAddresses();
   }, [fetchAddresses]);
 
+  const fillAddressFromCoords = useCallback((lat, lng, immediate = false) => {
+    clearTimeout(geocodeTimerRef.current);
+    const run = async () => {
+      const geo = await reverseGeocode(lat, lng);
+      if (!geo) return;
+      const prevAuto = lastAutoGeoRef.current;
+      lastAutoGeoRef.current = { line1: geo.line1 || '', pincode: geo.pincode || '' };
+      setNewAddressForm(prev => {
+        const canUpdateLine1 = !prev.line1.trim() || prev.line1 === prevAuto.line1;
+        const canUpdatePin = !prev.pincode.trim() || prev.pincode === prevAuto.pincode;
+        return {
+          ...prev,
+          line1: canUpdateLine1 ? (geo.line1 || prev.line1) : prev.line1,
+          pincode: canUpdatePin ? (geo.pincode || prev.pincode) : prev.pincode,
+        };
+      });
+    };
+    if (immediate) run();
+    else geocodeTimerRef.current = setTimeout(run, 350);
+  }, []);
+
   const handleDetectGpsInCart = async () => {
     setIsDetectingGps(true);
     try {
@@ -69,20 +94,24 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
         ...prev,
         ...coords,
       }));
-      const geo = await reverseGeocode(coords.latitude, coords.longitude);
-      if (geo) {
-        setNewAddressForm(prev => ({
-          ...prev,
-          line1: prev.line1.trim() ? prev.line1 : (geo.line1 || prev.line1),
-          pincode: prev.pincode.trim() ? prev.pincode : (geo.pincode || prev.pincode),
-        }));
-      }
+      setShowMapPicker(true);
+      fillAddressFromCoords(coords.latitude, coords.longitude, true);
     } catch (err) {
       alert(err?.message || 'Could not fetch GPS. Please try again.');
     } finally {
       setIsDetectingGps(false);
     }
   };
+
+  const handleMapPinChangeInCart = useCallback((coords) => {
+    setNewAddressForm(prev => ({
+      ...prev,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      accuracy: coords.accuracy,
+    }));
+    fillAddressFromCoords(coords.latitude, coords.longitude, false);
+  }, [fillAddressFromCoords]);
 
   const handleSaveNewAddress = async (e) => {
     e?.preventDefault();
@@ -105,6 +134,8 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
         await fetchAddresses();
         if (created?._id) setSelectedAddressId(created._id);
         setShowAddressModal(false);
+        setShowMapPicker(false);
+        lastAutoGeoRef.current = { line1: '', pincode: '' };
         setNewAddressForm({
           label: 'Home',
           line1: '',
@@ -829,35 +860,66 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
             <form onSubmit={handleSaveNewAddress} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
               {/* GPS Detection Button */}
               <div style={{ backgroundColor: '#f0fdf4', padding: '12px', borderRadius: '12px', border: '1px solid #bbf7d0', textAlign: 'center' }}>
-                <button
-                  type="button"
-                  onClick={handleDetectGpsInCart}
-                  disabled={isDetectingGps}
-                  style={{
-                    width: '100%',
-                    padding: '10px 14px',
-                    backgroundColor: newAddressForm.latitude ? '#15803d' : '#16a34a',
-                    color: '#fff',
-                    border: 'none',
-                    borderRadius: '10px',
-                    fontWeight: '800',
-                    fontSize: '0.9rem',
-                    cursor: 'pointer',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: '8px'
-                  }}
-                >
-                  <span>{isDetectingGps ? '⏳ Detecting GPS...' : newAddressForm.latitude ? '✓ GPS Captured!' : '📍 Detect My Exact House Location'}</span>
-                </button>
+                <div style={{ display: 'flex', gap: '8px' }}>
+                  <button
+                    type="button"
+                    onClick={handleDetectGpsInCart}
+                    disabled={isDetectingGps}
+                    style={{
+                      flex: 1,
+                      padding: '10px 12px',
+                      backgroundColor: newAddressForm.latitude ? '#15803d' : '#16a34a',
+                      color: '#fff',
+                      border: 'none',
+                      borderRadius: '10px',
+                      fontWeight: '800',
+                      fontSize: '0.86rem',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '6px'
+                    }}
+                  >
+                    <span>{isDetectingGps ? '⏳ Detecting GPS...' : newAddressForm.latitude ? '✓ GPS Captured!' : '📍 Detect My Location'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowMapPicker(v => !v)}
+                    style={{
+                      padding: '10px 12px',
+                      backgroundColor: showMapPicker ? '#0f172a' : '#fff',
+                      color: showMapPicker ? '#fff' : '#0f172a',
+                      border: '1px solid #cbd5e1',
+                      borderRadius: '10px',
+                      fontWeight: '800',
+                      fontSize: '0.82rem',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {showMapPicker ? 'Hide Map' : '🗺️ Pin on Map'}
+                  </button>
+                </div>
                 {newAddressForm.latitude ? (
                   <div style={{ marginTop: '6px', fontSize: '0.75rem', color: '#166534', fontWeight: '700' }}>
-                    Accuracy: ~{newAddressForm.accuracy || 15}m ({newAddressForm.latitude.toFixed(4)}, {newAddressForm.longitude.toFixed(4)})
+                    {newAddressForm.accuracy <= 2
+                      ? `Exact Map Pin Set (${newAddressForm.latitude.toFixed(5)}, ${newAddressForm.longitude.toFixed(5)})`
+                      : `Accuracy: ~${newAddressForm.accuracy || 15}m (${newAddressForm.latitude.toFixed(4)}, ${newAddressForm.longitude.toFixed(4)})`}
                   </div>
                 ) : (
                   <div style={{ marginTop: '6px', fontSize: '0.72rem', color: '#64748b' }}>
-                    Tapping this helps delivery boy navigate directly to your gate!
+                    Detect GPS or drag the map pin right onto your gate!
+                  </div>
+                )}
+                {showMapPicker && (
+                  <div style={{ marginTop: '10px' }}>
+                    <LocationMapPicker
+                      latitude={newAddressForm.latitude}
+                      longitude={newAddressForm.longitude}
+                      onChange={handleMapPinChangeInCart}
+                      height={210}
+                    />
                   </div>
                 )}
               </div>

@@ -15,6 +15,7 @@
     "firebase": "^12.13.0",
     "fuse.js": "^7.5.0",
     "jspdf": "^4.2.1",
+    "leaflet": "^1.9.4",
     "lucide-react": "^1.52.0",
     "posthog-js": "^1.434.11",
     "react": "^18.2.0",

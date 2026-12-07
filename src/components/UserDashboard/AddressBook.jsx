@@ -1,7 +1,8 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { userFetch } from '../../utils/api.js';
 import { useToast } from '../../ui/DialogProvider.jsx';
 import { detectCurrentPosition, reverseGeocode } from '../../utils/geolocation.js';
+import LocationMapPicker from '../ui/LocationMapPicker.jsx';
 
 const EMPTY_FORM = { label: 'Home', line1: '', line2: '', landmark: '', pincode: '', latitude: null, longitude: null, accuracy: null, isDefault: false };
 
@@ -14,6 +15,36 @@ export default function AddressBook({ user }) {
   const [form, setForm] = useState(EMPTY_FORM);
   const [saving, setSaving] = useState(false);
   const [isDetectingGps, setIsDetectingGps] = useState(false);
+  const [showMapPicker, setShowMapPicker] = useState(false);
+  const geocodeTimerRef = useRef(null);
+  const lastAutoGeoRef = useRef({ line1: '', line2: '', pincode: '' });
+
+  const fillAddressFromCoords = useCallback((lat, lng, immediate = false) => {
+    clearTimeout(geocodeTimerRef.current);
+    const run = async () => {
+      const geo = await reverseGeocode(lat, lng);
+      if (!geo) return;
+      const prevAuto = lastAutoGeoRef.current;
+      lastAutoGeoRef.current = {
+        line1: geo.line1 || '',
+        line2: geo.line2 || '',
+        pincode: geo.pincode || '',
+      };
+      setForm(prev => {
+        const canUpdateLine1 = !prev.line1.trim() || prev.line1 === prevAuto.line1;
+        const canUpdateLine2 = !prev.line2.trim() || prev.line2 === prevAuto.line2;
+        const canUpdatePin = !prev.pincode.trim() || prev.pincode === prevAuto.pincode;
+        return {
+          ...prev,
+          line1: canUpdateLine1 ? (geo.line1 || prev.line1) : prev.line1,
+          line2: canUpdateLine2 ? (geo.line2 || prev.line2) : prev.line2,
+          pincode: canUpdatePin ? (geo.pincode || prev.pincode) : prev.pincode,
+        };
+      });
+    };
+    if (immediate) run();
+    else geocodeTimerRef.current = setTimeout(run, 350);
+  }, []);
 
   const handleDetectGps = async () => {
     setIsDetectingGps(true);
@@ -23,22 +54,25 @@ export default function AddressBook({ user }) {
         ...prev,
         ...coords,
       }));
+      setShowMapPicker(true);
       triggerToast(`📍 Exact GPS captured! Accuracy: ~${coords.accuracy}m`, 'success');
-      const geo = await reverseGeocode(coords.latitude, coords.longitude);
-      if (geo) {
-        setForm(prev => ({
-          ...prev,
-          line1: prev.line1.trim() ? prev.line1 : (geo.line1 || prev.line1),
-          line2: prev.line2.trim() ? prev.line2 : (geo.line2 || prev.line2),
-          pincode: prev.pincode.trim() ? prev.pincode : (geo.pincode || prev.pincode),
-        }));
-      }
+      fillAddressFromCoords(coords.latitude, coords.longitude, true);
     } catch (err) {
       triggerToast(err?.message || 'Could not fetch GPS. Please try again.', 'error');
     } finally {
       setIsDetectingGps(false);
     }
   };
+
+  const handleMapPinChange = useCallback((coords) => {
+    setForm(prev => ({
+      ...prev,
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      accuracy: coords.accuracy,
+    }));
+    fillAddressFromCoords(coords.latitude, coords.longitude, false);
+  }, [fillAddressFromCoords]);
 
   const refresh = useCallback(async () => {
     if (!user?._id) return;
@@ -55,11 +89,15 @@ export default function AddressBook({ user }) {
 
   const startAdd = () => {
     setEditingId(null);
+    lastAutoGeoRef.current = { line1: '', line2: '', pincode: '' };
+    setShowMapPicker(false);
     setForm({ ...EMPTY_FORM, pincode: user?.pincode || '', isDefault: addresses.length === 0 });
     setShowForm(true);
   };
   const startEdit = (addr) => {
     setEditingId(addr._id);
+    lastAutoGeoRef.current = { line1: '', line2: '', pincode: '' };
+    setShowMapPicker(Boolean(addr.latitude && addr.longitude));
     setForm({
       label: addr.label || 'Home',
       line1: addr.line1 || '',
@@ -73,7 +111,13 @@ export default function AddressBook({ user }) {
     });
     setShowForm(true);
   };
-  const cancel = () => { setShowForm(false); setEditingId(null); setForm(EMPTY_FORM); };
+  const cancel = () => {
+    setShowForm(false);
+    setEditingId(null);
+    setShowMapPicker(false);
+    lastAutoGeoRef.current = { line1: '', line2: '', pincode: '' };
+    setForm(EMPTY_FORM);
+  };
 
   const submit = async (e) => {
     e.preventDefault();
@@ -152,37 +196,65 @@ export default function AddressBook({ user }) {
           {/* 📍 GPS Location Detection Button */}
           <div style={{ marginBottom: 12, padding: 10, background: form.latitude && form.longitude ? '#f0fdf4' : '#f8fafc', border: form.latitude && form.longitude ? '1.5px solid #86efac' : '1px dashed #cbd5e1', borderRadius: 10 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-              <button
-                type="button"
-                disabled={isDetectingGps}
-                onClick={handleDetectGps}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '7px 12px',
-                  background: form.latitude && form.longitude ? '#16a34a' : '#0f172a',
-                  color: '#ffffff',
-                  border: 'none',
-                  borderRadius: 8,
-                  fontSize: '0.8rem',
-                  fontWeight: 800,
-                  cursor: isDetectingGps ? 'wait' : 'pointer',
-                }}
-              >
-                <span>📍</span>
-                <span>{isDetectingGps ? 'Detecting GPS…' : (form.latitude && form.longitude ? 'Update Exact GPS' : 'Detect My Exact House Location')}</span>
-              </button>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  disabled={isDetectingGps}
+                  onClick={handleDetectGps}
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    padding: '7px 12px',
+                    background: form.latitude && form.longitude ? '#16a34a' : '#0f172a',
+                    color: '#ffffff',
+                    border: 'none',
+                    borderRadius: 8,
+                    fontSize: '0.8rem',
+                    fontWeight: 800,
+                    cursor: isDetectingGps ? 'wait' : 'pointer',
+                  }}
+                >
+                  <span>📍</span>
+                  <span>{isDetectingGps ? 'Detecting GPS…' : (form.latitude && form.longitude ? 'Update Exact GPS' : 'Detect My Exact House Location')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowMapPicker(v => !v)}
+                  style={{
+                    padding: '7px 10px',
+                    background: showMapPicker ? '#0f172a' : '#ffffff',
+                    color: showMapPicker ? '#ffffff' : '#0f172a',
+                    border: '1px solid #cbd5e1',
+                    borderRadius: 8,
+                    fontSize: '0.78rem',
+                    fontWeight: 800,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {showMapPicker ? 'Hide Map' : '🗺️ Pin on Map'}
+                </button>
+              </div>
 
               {form.latitude && form.longitude && (
                 <span style={{ fontSize: '0.72rem', color: '#166534', fontWeight: 800 }}>
-                  GPS Linked ✅ (~{form.accuracy || 10}m accuracy)
+                  {form.accuracy <= 2 ? 'Exact Map Pin ✅' : `GPS Linked ✅ (~${form.accuracy || 10}m accuracy)`}
                 </span>
               )}
             </div>
             <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: 4 }}>
-              Helps local delivery boy navigate directly to your gate via Google Maps.
+              Detect GPS or drag the map pin directly onto your gate for Google Maps navigation.
             </div>
+            {showMapPicker && (
+              <div style={{ marginTop: 10 }}>
+                <LocationMapPicker
+                  latitude={form.latitude}
+                  longitude={form.longitude}
+                  onChange={handleMapPinChange}
+                  height={200}
+                />
+              </div>
+            )}
           </div>
 
           <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, color: '#475569', fontSize: '0.9rem' }}>
