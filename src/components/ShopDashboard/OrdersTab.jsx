@@ -150,7 +150,196 @@ export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, sh
   const pendingCount = pendingOrders.length;
   const { muted, setMuted, needsUnlock, unlock } = useOrderAlarm(pendingCount > 0);
 
-  const OrderCard = ({ order, isActive }) => {
+  const orderCardProps = {
+    toast,
+    shopData,
+    updateOrderStatus,
+    markOrderPaid,
+    setActiveChatOrder,
+    setSubstituteTarget,
+    pricingTarget,
+    setPricingTarget,
+    isSavingPrice,
+    handleSaveCustomPrice,
+    khataLoadingId,
+    handleSendKhataRequest,
+    handleCancelKhataRequest,
+    deliveryOtpInputs,
+    setDeliveryOtpInputs,
+    isVerifyingOtp,
+    handleVerifyDeliveryOtp,
+  };
+
+  return (
+    <div>
+      {/* 🚨 ALARM BANNER — sticks at top while there are unaccepted orders */}
+      {pendingCount > 0 && (
+        <div style={{
+          position: 'sticky', top: 0, zIndex: 50, marginBottom: '15px',
+          background: 'linear-gradient(90deg, #ef4444, #dc2626)', color: '#fff',
+          padding: '14px 16px', borderRadius: '12px',
+          boxShadow: '0 10px 25px rgba(239, 68, 68, 0.35)',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px',
+          animation: 'alarmPulse 1.2s ease-in-out infinite',
+        }}>
+          <style>{`@keyframes alarmPulse { 0%, 100% { box-shadow: 0 10px 25px rgba(239, 68, 68, 0.35); } 50% { box-shadow: 0 10px 35px rgba(239, 68, 68, 0.7); } }`}</style>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
+            <span style={{ fontSize: '1.4rem' }}>🚨</span>
+            <div style={{ minWidth: 0 }}>
+              <div style={{ fontWeight: 900, fontSize: '0.95rem' }}>
+                {pendingCount} new order{pendingCount > 1 ? 's' : ''} waiting
+              </div>
+              <div style={{ fontSize: '0.78rem', opacity: 0.9 }}>Tap Accept or Cancel to silence</div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
+            {needsUnlock && !muted && (
+              <button
+                onClick={unlock}
+                style={{ background: '#fff', color: '#dc2626', border: 'none', padding: '8px 12px', borderRadius: '8px', fontWeight: 800, fontSize: '0.8rem', cursor: 'pointer' }}
+              >
+                🔔 Enable sound
+              </button>
+            )}
+            <button
+              onClick={() => setMuted(!muted)}
+              style={{ background: 'rgba(255,255,255,0.2)', color: '#fff', border: '1px solid rgba(255,255,255,0.4)', padding: '8px 12px', borderRadius: '8px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
+            >
+              {muted ? '🔈 Unmute' : '🔇 Mute'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 🔓 AUDIO UNLOCK & TEST BANNER (Shown when no orders) */}
+      {pendingCount === 0 && !muted && (
+        <div style={{
+          backgroundColor: needsUnlock ? '#fef9c3' : '#f0fdf4', border: needsUnlock ? '1px solid #fde68a' : '1px solid #bbf7d0', color: needsUnlock ? '#854d0e' : '#166534',
+          padding: '12px 16px', borderRadius: '12px', marginBottom: '15px',
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <span style={{ fontSize: '1.2rem' }}>{needsUnlock ? '🔇' : '🔊'}</span>
+            <div>
+              <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>
+                {needsUnlock ? 'Alarms are muted by your browser' : 'Audio Alarm is active'}
+              </div>
+              <div style={{ fontSize: '0.8rem' }}>
+                {needsUnlock ? 'Tap to unlock so you hear new orders.' : 'You will hear a chime when an order arrives.'}
+              </div>
+            </div>
+          </div>
+          <button
+            onClick={unlock}
+            style={{ background: needsUnlock ? '#ca8a04' : '#16a34a', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', whiteSpace: 'nowrap' }}
+          >
+            {needsUnlock ? '🔊 Enable Alarms' : '🎵 Test Alarm'}
+          </button>
+        </div>
+      )}
+
+      {/* 🚀 ACTIVE ORDERS */}
+      <h3 style={{ color: '#0f172a', fontSize: '1.2rem', marginBottom: '15px', display: 'flex', justifyContent: 'space-between' }}>
+        Live Orders <span>{activeOrders.length}</span>
+      </h3>
+
+      {activeOrders.length === 0 ? (
+        <div style={{ textAlign: 'center', padding: '40px 20px', backgroundColor: 'white', borderRadius: '16px', border: '1px dashed #cbd5e1', color: '#94a3b8', marginBottom: '30px' }}>
+          <div style={{ fontSize: '2rem', marginBottom: '10px' }}>☕</div>
+          <div style={{ fontWeight: 'bold', color: '#475569' }}>No active orders</div>
+          <div style={{ fontSize: '0.85rem' }}>Waiting for customers to place an order...</div>
+        </div>
+      ) : (
+        <div style={{ marginBottom: '30px' }}>
+          {activeOrders.map(order => <OrderCard key={order._id} order={order} isActive={true} {...orderCardProps} />)}
+        </div>
+      )}
+
+      {/* 📜 PAST ORDERS (COLLAPSIBLE) */}
+      <div
+        onClick={() => setShowPastOrders(!showPastOrders)}
+        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', backgroundColor: 'white', padding: '15px 20px', borderRadius: '12px', boxShadow: '0 2px 5px rgba(0,0,0,0.02)', border: '1px solid #e2e8f0', marginBottom: '15px' }}
+      >
+        <h3 style={{ color: '#334155', fontSize: '1.1rem', margin: 0 }}>📜 Past Orders ({pastOrders.length})</h3>
+        <span style={{ fontSize: '1.2rem', transform: showPastOrders ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.3s' }}>
+          🔽
+        </span>
+      </div>
+
+      {showPastOrders && (
+        <div style={{ animation: 'fadeIn 0.3s ease-in-out' }}>
+          <style>{`@keyframes fadeIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }`}</style>
+          {pastOrders.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '20px', color: '#94a3b8' }}>No completed orders yet.</div>
+          ) : (
+            pastOrders.map(order => <OrderCard key={order._id} order={order} isActive={false} {...orderCardProps} />)
+          )}
+        </div>
+      )}
+
+      {/* 🔄 SUBSTITUTE & ADD ITEM PICKER MODAL */}
+      {substituteTarget && (
+        <SubstitutePickerModal
+          open={Boolean(substituteTarget)}
+          order={substituteTarget.order}
+          itemIndex={substituteTarget.itemIndex}
+          mode={substituteTarget.mode || 'swap'}
+          shopData={shopData}
+          onClose={() => setSubstituteTarget(null)}
+          onItemAdded={(updated) => {
+            setSubstituteTarget(null);
+            if (refreshOrders) refreshOrders();
+            if (updated) setActiveChatOrder(updated);
+          }}
+          onProposalSent={(msg) => {
+            setSubstituteTarget(null);
+            if (refreshOrders) refreshOrders();
+            // Automatically open chat drawer so shopkeeper sees proposal
+            setActiveChatOrder(substituteTarget.order);
+          }}
+        />
+      )}
+
+      {/* 💬 IN-APP WHATSAPP-STYLE CHAT DRAWER */}
+      {activeChatOrder && (
+        <OrderChatDrawer
+          orderId={activeChatOrder._id}
+          role="shop"
+          sessionShop={shopData}
+          orderData={activeChatOrder}
+          onClose={() => setActiveChatOrder(null)}
+          onOrderUpdated={(updated) => {
+            if (refreshOrders) refreshOrders();
+            setActiveChatOrder(prev => (prev && prev._id === updated?._id ? { ...prev, ...updated } : null));
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+// Hoisted outside OrdersTab so typing in OTP / price inputs never unmounts the card or dismisses the mobile keyboard.
+function OrderCard({
+  order,
+  isActive,
+  toast,
+  shopData,
+  updateOrderStatus,
+  markOrderPaid,
+  setActiveChatOrder,
+  setSubstituteTarget,
+  pricingTarget,
+  setPricingTarget,
+  isSavingPrice,
+  handleSaveCustomPrice,
+  khataLoadingId,
+  handleSendKhataRequest,
+  handleCancelKhataRequest,
+  deliveryOtpInputs,
+  setDeliveryOtpInputs,
+  isVerifyingOtp,
+  handleVerifyDeliveryOtp,
+}) {
     // Safely extract customer info
     const customerName = order.userId?.name || order.customerName || "Customer";
     const customerPhone = order.userId?.phone || order.customerPhone || "No phone";
@@ -1008,6 +1197,7 @@ export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, sh
                       <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
                         <input
                           type="text"
+                          inputMode="numeric"
                           maxLength="4"
                           placeholder="4-digit OTP"
                           value={deliveryOtpInputs[order._id] || ''}
@@ -1163,152 +1353,4 @@ export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, sh
 
       </div>
     );
-  };
-
-  return (
-    <div>
-      {/* 🚨 ALARM BANNER — sticks at top while there are unaccepted orders */}
-      {pendingCount > 0 && (
-        <div style={{
-          position: 'sticky', top: 0, zIndex: 50, marginBottom: '15px',
-          background: 'linear-gradient(90deg, #ef4444, #dc2626)', color: '#fff',
-          padding: '14px 16px', borderRadius: '12px',
-          boxShadow: '0 10px 25px rgba(239, 68, 68, 0.35)',
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px',
-          animation: 'alarmPulse 1.2s ease-in-out infinite',
-        }}>
-          <style>{`@keyframes alarmPulse { 0%, 100% { box-shadow: 0 10px 25px rgba(239, 68, 68, 0.35); } 50% { box-shadow: 0 10px 35px rgba(239, 68, 68, 0.7); } }`}</style>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px', minWidth: 0 }}>
-            <span style={{ fontSize: '1.4rem' }}>🚨</span>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ fontWeight: 900, fontSize: '0.95rem' }}>
-                {pendingCount} new order{pendingCount > 1 ? 's' : ''} waiting
-              </div>
-              <div style={{ fontSize: '0.78rem', opacity: 0.9 }}>Tap Accept or Cancel to silence</div>
-            </div>
-          </div>
-          <div style={{ display: 'flex', gap: '8px', flexShrink: 0 }}>
-            {needsUnlock && !muted && (
-              <button
-                onClick={unlock}
-                style={{ background: '#fff', color: '#dc2626', border: 'none', padding: '8px 12px', borderRadius: '8px', fontWeight: 800, fontSize: '0.8rem', cursor: 'pointer' }}
-              >
-                🔔 Enable sound
-              </button>
-            )}
-            <button
-              onClick={() => setMuted(!muted)}
-              style={{ background: 'rgba(255,255,255,0.2)', color: '#fff', border: '1px solid rgba(255,255,255,0.4)', padding: '8px 12px', borderRadius: '8px', fontWeight: 700, fontSize: '0.8rem', cursor: 'pointer' }}
-            >
-              {muted ? '🔈 Unmute' : '🔇 Mute'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* 🔓 AUDIO UNLOCK & TEST BANNER (Shown when no orders) */}
-      {pendingCount === 0 && !muted && (
-        <div style={{
-          backgroundColor: needsUnlock ? '#fef9c3' : '#f0fdf4', border: needsUnlock ? '1px solid #fde68a' : '1px solid #bbf7d0', color: needsUnlock ? '#854d0e' : '#166534',
-          padding: '12px 16px', borderRadius: '12px', marginBottom: '15px',
-          display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px'
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <span style={{ fontSize: '1.2rem' }}>{needsUnlock ? '🔇' : '🔊'}</span>
-            <div>
-              <div style={{ fontWeight: 'bold', fontSize: '0.95rem' }}>
-                {needsUnlock ? 'Alarms are muted by your browser' : 'Audio Alarm is active'}
-              </div>
-              <div style={{ fontSize: '0.8rem' }}>
-                {needsUnlock ? 'Tap to unlock so you hear new orders.' : 'You will hear a chime when an order arrives.'}
-              </div>
-            </div>
-          </div>
-          <button
-            onClick={unlock}
-            style={{ background: needsUnlock ? '#ca8a04' : '#16a34a', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', whiteSpace: 'nowrap' }}
-          >
-            {needsUnlock ? '🔊 Enable Alarms' : '🎵 Test Alarm'}
-          </button>
-        </div>
-      )}
-
-      {/* 🚀 ACTIVE ORDERS */}
-      <h3 style={{ color: '#0f172a', fontSize: '1.2rem', marginBottom: '15px', display: 'flex', justifyContent: 'space-between' }}>
-        Live Orders <span>{activeOrders.length}</span>
-      </h3>
-
-      {activeOrders.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '40px 20px', backgroundColor: 'white', borderRadius: '16px', border: '1px dashed #cbd5e1', color: '#94a3b8', marginBottom: '30px' }}>
-          <div style={{ fontSize: '2rem', marginBottom: '10px' }}>☕</div>
-          <div style={{ fontWeight: 'bold', color: '#475569' }}>No active orders</div>
-          <div style={{ fontSize: '0.85rem' }}>Waiting for customers to place an order...</div>
-        </div>
-      ) : (
-        <div style={{ marginBottom: '30px' }}>
-          {activeOrders.map(order => <OrderCard key={order._id} order={order} isActive={true} />)}
-        </div>
-      )}
-
-      {/* 📜 PAST ORDERS (COLLAPSIBLE) */}
-      <div
-        onClick={() => setShowPastOrders(!showPastOrders)}
-        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', backgroundColor: 'white', padding: '15px 20px', borderRadius: '12px', boxShadow: '0 2px 5px rgba(0,0,0,0.02)', border: '1px solid #e2e8f0', marginBottom: '15px' }}
-      >
-        <h3 style={{ color: '#334155', fontSize: '1.1rem', margin: 0 }}>📜 Past Orders ({pastOrders.length})</h3>
-        <span style={{ fontSize: '1.2rem', transform: showPastOrders ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.3s' }}>
-          🔽
-        </span>
-      </div>
-
-      {showPastOrders && (
-        <div style={{ animation: 'fadeIn 0.3s ease-in-out' }}>
-          <style>{`@keyframes fadeIn { from { opacity: 0; transform: translateY(-5px); } to { opacity: 1; transform: translateY(0); } }`}</style>
-          {pastOrders.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '20px', color: '#94a3b8' }}>No completed orders yet.</div>
-          ) : (
-            pastOrders.map(order => <OrderCard key={order._id} order={order} isActive={false} />)
-          )}
-        </div>
-      )}
-
-      {/* 🔄 SUBSTITUTE & ADD ITEM PICKER MODAL */}
-      {substituteTarget && (
-        <SubstitutePickerModal
-          open={Boolean(substituteTarget)}
-          order={substituteTarget.order}
-          itemIndex={substituteTarget.itemIndex}
-          mode={substituteTarget.mode || 'swap'}
-          shopData={shopData}
-          onClose={() => setSubstituteTarget(null)}
-          onItemAdded={(updated) => {
-            setSubstituteTarget(null);
-            if (refreshOrders) refreshOrders();
-            if (updated) setActiveChatOrder(updated);
-          }}
-          onProposalSent={(msg) => {
-            setSubstituteTarget(null);
-            if (refreshOrders) refreshOrders();
-            // Automatically open chat drawer so shopkeeper sees proposal
-            setActiveChatOrder(substituteTarget.order);
-          }}
-        />
-      )}
-
-      {/* 💬 IN-APP WHATSAPP-STYLE CHAT DRAWER */}
-      {activeChatOrder && (
-        <OrderChatDrawer
-          orderId={activeChatOrder._id}
-          role="shop"
-          sessionShop={shopData}
-          orderData={activeChatOrder}
-          onClose={() => setActiveChatOrder(null)}
-          onOrderUpdated={(updated) => {
-            if (refreshOrders) refreshOrders();
-            setActiveChatOrder(prev => (prev && prev._id === updated?._id ? { ...prev, ...updated } : null));
-          }}
-        />
-      )}
-    </div>
-  );
 }
