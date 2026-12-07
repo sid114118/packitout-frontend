@@ -11,6 +11,7 @@ const STALLED_THRESHOLD_MS = 2 * 60 * 1000;
 export default function GlobalOrdersTab({ orders }) {
   const toast = useToast();
   const [pingingOrderId, setPingingOrderId] = useState(null);
+  const [filterType, setFilterType] = useState('ALL'); // 'ALL' | 'DELIVERY' | 'PICKUP'
 
   // Re-evaluate "is this order stalled now?" every 15s. The `orders` prop only
   // refreshes on tab mount, but the threshold check is purely time-based — this
@@ -56,6 +57,27 @@ export default function GlobalOrdersTab({ orders }) {
     setPingingOrderId(null); // Reset loading state
   };
 
+  const allOrders = Array.isArray(orders) ? orders : [];
+  const deliveryOrdersCount = allOrders.filter(o => o.fulfillmentType === 'DELIVERY').length;
+  const activeDeliveryCount = allOrders.filter(
+    o => o.fulfillmentType === 'DELIVERY' && !o.status?.includes('✅') && !o.status?.includes('❌')
+  ).length;
+  const pickupOrdersCount = allOrders.length - deliveryOrdersCount;
+
+  const visibleOrders = allOrders.filter(o => {
+    if (filterType === 'DELIVERY') return o.fulfillmentType === 'DELIVERY';
+    if (filterType === 'PICKUP') return o.fulfillmentType !== 'DELIVERY';
+    return true;
+  });
+
+  const buildMapsUrl = (addr) => {
+    if (addr?.latitude && addr?.longitude) {
+      return `https://www.google.com/maps/search/?api=1&query=${addr.latitude},${addr.longitude}`;
+    }
+    const q = [addr?.line1, addr?.line2, addr?.landmark, addr?.pincode].filter(Boolean).join(', ');
+    return q ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}` : null;
+  };
+
   return (
     <div style={cardStyle}>
       {/* 🚨 STALLED ORDER ALARM — fires when shops aren't responding */}
@@ -97,8 +119,44 @@ export default function GlobalOrdersTab({ orders }) {
         </div>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
-        <h3 style={{ margin: 0 }}>Global Order Pulse ({orders?.length || 0})</h3>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '15px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <h3 style={{ margin: 0 }}>Global Order Pulse ({visibleOrders.length})</h3>
+          {activeDeliveryCount > 0 && (
+            <span style={{ backgroundColor: '#dcfce7', color: '#15803d', border: '1px solid #86efac', padding: '3px 10px', borderRadius: '999px', fontSize: '0.76rem', fontWeight: '800' }}>
+              🛵 {activeDeliveryCount} Live Delivery
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {[
+            { key: 'ALL', label: `All (${allOrders.length})` },
+            { key: 'DELIVERY', label: `🛵 Home Delivery (${deliveryOrdersCount})` },
+            { key: 'PICKUP', label: `🏃‍♂️ Pickup (${pickupOrdersCount})` },
+          ].map(tab => {
+            const active = filterType === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setFilterType(tab.key)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: '999px',
+                  border: active ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                  backgroundColor: active ? '#0f172a' : '#f8fafc',
+                  color: active ? '#ffffff' : '#334155',
+                  fontWeight: '700',
+                  fontSize: '0.8rem',
+                  cursor: 'pointer',
+                }}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
       </div>
       
       <div style={{ overflowX: 'auto' }}>
@@ -106,24 +164,106 @@ export default function GlobalOrdersTab({ orders }) {
           <thead>
             <tr style={tableHeaderStyle}>
               <th style={{ padding: '12px' }}>Order ID</th>
+              <th style={{ padding: '12px' }}>Type</th>
               <th style={{ padding: '12px' }}>Customer</th>
               <th style={{ padding: '12px' }}>Shop</th>
+              <th style={{ padding: '12px' }}>Delivery Address</th>
               <th style={{ padding: '12px' }}>Amount</th>
               <th style={{ padding: '12px' }}>Status</th>
               <th style={{ padding: '12px', textAlign: 'center' }}>Admin Actions</th>
             </tr>
           </thead>
           <tbody>
-            {orders?.map(o => {
+            {visibleOrders.map(o => {
               // Check if the order is still active (not delivered, not cancelled)
               const isActive = !o.status?.includes('✅') && !o.status?.includes('❌');
+              const isDelivery = o.fulfillmentType === 'DELIVERY';
+              const addr = o.deliveryAddress || {};
+              const addrLine = [addr.line1, addr.line2].filter(Boolean).join(', ');
+              const mapsUrl = isDelivery ? buildMapsUrl(addr) : null;
+              const fee = Number(o.deliveryFee || 0);
+              const createdStr = o.createdAt
+                ? new Date(o.createdAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+                : '';
 
               return (
-                <tr key={o._id} style={{ borderBottom: '1px solid #f1f5f9', transition: 'background 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor = '#f8fafc'} onMouseOut={e => e.currentTarget.style.backgroundColor = 'transparent'}>
-                  <td style={{ padding: '12px', fontSize: '0.9rem', color: '#64748b' }}>...{o._id.slice(-6).toUpperCase()}</td>
-                  <td style={{ padding: '12px' }}><strong>{o.userId?.name || "Unknown"}</strong></td>
-                  <td style={{ padding: '12px', color: '#475569' }}>{o.shopId?.name || "Unknown"}</td>
-                  <td style={{ padding: '12px', fontWeight: '900', color: '#0f172a' }}>₹{o.totalAmount}</td>
+                <tr key={o._id} style={{ borderBottom: '1px solid #f1f5f9', backgroundColor: isDelivery && isActive ? '#f0fdf4' : 'transparent', transition: 'background 0.2s' }} onMouseOver={e => e.currentTarget.style.backgroundColor = '#f8fafc'} onMouseOut={e => e.currentTarget.style.backgroundColor = isDelivery && isActive ? '#f0fdf4' : 'transparent'}>
+                  <td style={{ padding: '12px', fontSize: '0.85rem', color: '#64748b' }}>
+                    <div style={{ fontWeight: '700', color: '#334155' }}>...{o._id.slice(-6).toUpperCase()}</div>
+                    {createdStr && <div style={{ fontSize: '0.72rem', color: '#94a3b8' }}>{createdStr}</div>}
+                  </td>
+                  <td style={{ padding: '12px' }}>
+                    <span style={{
+                      display: 'inline-block',
+                      padding: '4px 9px',
+                      borderRadius: '999px',
+                      fontSize: '0.75rem',
+                      fontWeight: '800',
+                      backgroundColor: isDelivery ? '#dcfce7' : '#f1f5f9',
+                      color: isDelivery ? '#15803d' : '#475569',
+                      border: isDelivery ? '1px solid #86efac' : '1px solid #e2e8f0',
+                    }}>
+                      {isDelivery ? '🛵 Delivery' : '🏃‍♂️ Pickup'}
+                    </span>
+                    <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: '3px', fontWeight: '700' }}>
+                      {o.paymentMethod === 'POP' && isDelivery ? 'COD' : o.paymentMethod}
+                    </div>
+                  </td>
+                  <td style={{ padding: '12px' }}>
+                    <div style={{ fontWeight: '800', color: '#0f172a' }}>{o.userId?.name || "Unknown"}</div>
+                    {o.userId?.phone && (
+                      <a href={`tel:${o.userId.phone}`} style={{ fontSize: '0.76rem', color: '#2563eb', textDecoration: 'none', fontWeight: '600' }}>
+                        📞 {o.userId.phone}
+                      </a>
+                    )}
+                  </td>
+                  <td style={{ padding: '12px', color: '#475569' }}>
+                    <div style={{ fontWeight: '700', color: '#1e293b' }}>{o.shopId?.name || "Unknown"}</div>
+                    {o.shopId?.phone && (
+                      <a href={`tel:${o.shopId.phone}`} style={{ fontSize: '0.76rem', color: '#64748b', textDecoration: 'none', fontWeight: '600' }}>
+                        📞 {o.shopId.phone}
+                      </a>
+                    )}
+                  </td>
+                  <td style={{ padding: '12px', whiteSpace: 'normal', minWidth: '190px', maxWidth: '270px', fontSize: '0.8rem', color: '#334155' }}>
+                    {isDelivery ? (
+                      <div>
+                        <div style={{ fontWeight: '700', color: '#0f172a', lineHeight: 1.35 }}>
+                          {addrLine || 'Address not provided'}
+                        </div>
+                        {addr.landmark && (
+                          <div style={{ fontSize: '0.73rem', color: '#475569' }}>Near {addr.landmark}</div>
+                        )}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '3px', flexWrap: 'wrap' }}>
+                          {addr.pincode && (
+                            <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: '700' }}>
+                              PIN: {addr.pincode}
+                            </span>
+                          )}
+                          {mapsUrl && (
+                            <a
+                              href={mapsUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              style={{ fontSize: '0.72rem', color: '#16a34a', fontWeight: '800', textDecoration: 'none' }}
+                            >
+                              🗺️ Map ↗
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    ) : (
+                      <span style={{ color: '#94a3b8', fontSize: '0.78rem' }}>Store Pickup</span>
+                    )}
+                  </td>
+                  <td style={{ padding: '12px', fontWeight: '900', color: '#0f172a' }}>
+                    <div>₹{o.totalAmount}</div>
+                    {isDelivery && (
+                      <div style={{ fontSize: '0.7rem', fontWeight: '700', color: fee === 0 ? '#16a34a' : '#64748b' }}>
+                        {fee === 0 ? 'Free Delivery' : `incl. ₹${fee} deliv`}
+                      </div>
+                    )}
+                  </td>
                   <td style={{ padding: '12px' }}>
                     <span style={{ 
                       padding: '6px 10px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 'bold', 
@@ -162,10 +302,10 @@ export default function GlobalOrdersTab({ orders }) {
               );
             })}
             
-            {(!orders || orders.length === 0) && (
+            {visibleOrders.length === 0 && (
               <tr>
-                <td colSpan="6" style={{ textAlign: 'center', padding: '30px', color: '#94a3b8' }}>
-                  No orders found on the platform yet.
+                <td colSpan="8" style={{ textAlign: 'center', padding: '30px', color: '#94a3b8' }}>
+                  {filterType === 'DELIVERY' ? 'No home delivery orders found yet.' : filterType === 'PICKUP' ? 'No pickup orders found yet.' : 'No orders found on the platform yet.'}
                 </td>
               </tr>
             )}
