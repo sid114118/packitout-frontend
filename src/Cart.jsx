@@ -6,6 +6,7 @@ import useScrollToTop from './useScrollToTop';
 import { cdnImage } from './utils/cloudinaryUrl.js';
 import { trackEvent } from './utils/analyticsEngine.js';
 import { userFetch } from './utils/api.js';
+import { detectCurrentPosition } from './utils/geolocation.js';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
 
@@ -53,36 +54,26 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
           }
         }
       }
-    } catch {}
+    } catch { }
   }, [user]);
 
   useEffect(() => {
     fetchAddresses();
   }, [fetchAddresses]);
 
-  const handleDetectGpsInCart = () => {
-    if (typeof window === 'undefined' || !navigator.geolocation) {
-      alert('Geolocation is not supported by your browser');
-      return;
-    }
+  const handleDetectGpsInCart = async () => {
     setIsDetectingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setIsDetectingGps(false);
-        const { latitude, longitude, accuracy } = pos.coords;
-        setNewAddressForm(prev => ({
-          ...prev,
-          latitude: Number(latitude.toFixed(6)),
-          longitude: Number(longitude.toFixed(6)),
-          accuracy: Math.round(accuracy)
-        }));
-      },
-      (err) => {
-        setIsDetectingGps(false);
-        alert('Could not fetch GPS. Please allow location permissions in your browser.');
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-    );
+    try {
+      const coords = await detectCurrentPosition();
+      setNewAddressForm(prev => ({
+        ...prev,
+        ...coords,
+      }));
+    } catch (err) {
+      alert(err?.message || 'Could not fetch GPS. Please try again.');
+    } finally {
+      setIsDetectingGps(false);
+    }
   };
 
   const handleSaveNewAddress = async (e) => {
@@ -257,7 +248,7 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
             seeded = true;
           }
         }
-      } catch {}
+      } catch { }
     }
 
     if (!seeded) setLoadingShops(true);

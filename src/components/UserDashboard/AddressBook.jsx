@@ -1,6 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { userFetch } from '../../utils/api.js';
 import { useToast } from '../../ui/DialogProvider.jsx';
+import { detectCurrentPosition } from '../../utils/geolocation.js';
 
 const EMPTY_FORM = { label: 'Home', line1: '', line2: '', landmark: '', pincode: '', latitude: null, longitude: null, accuracy: null, isDefault: false };
 
@@ -14,30 +15,20 @@ export default function AddressBook({ user }) {
   const [saving, setSaving] = useState(false);
   const [isDetectingGps, setIsDetectingGps] = useState(false);
 
-  const handleDetectGps = () => {
-    if (typeof window === 'undefined' || !navigator.geolocation) {
-      triggerToast('Geolocation is not supported by your browser', 'error');
-      return;
-    }
+  const handleDetectGps = async () => {
     setIsDetectingGps(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setIsDetectingGps(false);
-        const { latitude, longitude, accuracy } = pos.coords;
-        setForm(prev => ({
-          ...prev,
-          latitude: Number(latitude.toFixed(6)),
-          longitude: Number(longitude.toFixed(6)),
-          accuracy: Math.round(accuracy),
-        }));
-        triggerToast(`📍 Exact GPS captured! Accuracy: ~${Math.round(accuracy)}m`, 'success');
-      },
-      (err) => {
-        setIsDetectingGps(false);
-        triggerToast('Could not fetch GPS. Please allow location access.', 'error');
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 }
-    );
+    try {
+      const coords = await detectCurrentPosition();
+      setForm(prev => ({
+        ...prev,
+        ...coords,
+      }));
+      triggerToast(`📍 Exact GPS captured! Accuracy: ~${coords.accuracy}m`, 'success');
+    } catch (err) {
+      triggerToast(err?.message || 'Could not fetch GPS. Please try again.', 'error');
+    } finally {
+      setIsDetectingGps(false);
+    }
   };
 
   const refresh = useCallback(async () => {
