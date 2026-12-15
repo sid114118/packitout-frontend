@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import zeepzyLogo from './assets/zeepzy-logo.png';
 
 // 7-day cooldown after dismissal — banner reappears later for users who weren't
 // ready to install on first sight. Stored as an expiry timestamp so checking is
@@ -102,7 +103,7 @@ export default function InstallAppBanner({ show = true }) {
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
             <div style={{ width: '40px', height: '40px', borderRadius: '12px', background: '#fff', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
-              <img src="/icon-192.png" alt="Zeepzy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              <img src={zeepzyLogo} alt="Zeepzy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
             </div>
             <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>Install Zeepzy</div>
           </div>
@@ -150,7 +151,7 @@ export default function InstallAppBanner({ show = true }) {
         }
       `}</style>
       <div aria-hidden="true" style={{ flexShrink: 0, width: '40px', height: '40px', borderRadius: '12px', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
-        <img src="/icon-192.png" alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+        <img src={zeepzyLogo} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
         <div style={{ fontWeight: 800, fontSize: '0.95rem', lineHeight: 1.2 }}>Install Zeepzy</div>

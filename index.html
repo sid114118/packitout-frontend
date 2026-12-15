@@ -13,7 +13,7 @@
     <meta property="og:url" content="https://packitout.in/" />
     <meta property="og:title" content="Zeepzy: Online Grocery &amp; Local Kirana Shopping App" />
     <meta property="og:description" content="Order groceries from nearby local shops, pickup-ready in 10 minutes. Order via app or handwritten Parchi." />
-    <meta property="og:image" content="https://packitout.in/icon-512.png" />
+    <meta property="og:image" content="https://packitout.in/zeepzy-icon-512.png" />
     <meta property="og:site_name" content="Zeepzy" />
 
     <!-- Twitter -->
@@ -21,7 +21,7 @@
     <meta name="twitter:url" content="https://packitout.in/" />
     <meta name="twitter:title" content="Zeepzy: Online Grocery &amp; Local Kirana Shopping App" />
     <meta name="twitter:description" content="Order groceries from nearby local shops, pickup-ready in 10 minutes." />
-    <meta name="twitter:image" content="https://packitout.in/icon-512.png" />
+    <meta name="twitter:image" content="https://packitout.in/zeepzy-icon-512.png" />
 
     <!-- Google Search & Brand Knowledge Graph -->
     <script type="application/ld+json">
@@ -29,15 +29,26 @@
       "@context": "https://schema.org",
       "@graph": [
         {
+          "@type": "Organization",
+          "@id": "https://packitout.in/#organization",
+          "name": "Zeepzy",
+          "legalName": "Agentic Services Pvt. Ltd.",
+          "url": "https://packitout.in/",
+          "logo": {
+            "@type": "ImageObject",
+            "url": "https://packitout.in/zeepzy-icon-512.png",
+            "width": 512,
+            "height": 512
+          }
+        },
+        {
           "@type": "WebSite",
           "@id": "https://packitout.in/#website",
           "url": "https://packitout.in/",
           "name": "Zeepzy",
           "description": "Online Grocery & Local Kirana Shopping Partner",
           "publisher": {
-            "@type": "Organization",
-            "name": "Agentic Services Pvt. Ltd.",
-            "url": "https://packitout.in/"
+            "@id": "https://packitout.in/#organization"
           }
         },
         {
@@ -71,8 +82,10 @@
          icon (iOS ignores manifest icons). -->
     <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="theme-color" content="#16a34a" />
-    <link rel="icon" type="image/png" href="/icon-192.png" />
-    <link rel="apple-touch-icon" href="/icon-512.png" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" type="image/png" href="/favicon-96.png" sizes="96x96" />
+    <link rel="icon" type="image/png" href="/zeepzy-icon-192.png" sizes="192x192" />
+    <link rel="apple-touch-icon" href="/zeepzy-icon-512.png" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
     <meta name="apple-mobile-web-app-title" content="Zeepzy" />

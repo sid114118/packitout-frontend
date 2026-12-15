@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import StorefrontIcon from '../ui/StorefrontIcon.jsx';
 import ZeepzyWordmark from '../ui/ZeepzyWordmark.jsx';
+import zeepzyLogo from '../assets/zeepzy-logo.png';
 import { openWhatsAppChat } from '../utils/whatsappShare.js';
 
 const BRAND_GREEN = '#16a34a';
@@ -129,7 +130,7 @@ export default function HomeFooter({ signInNudge = null }) {
               justifyContent: 'center',
             }}>
               <img
-                src="/icon-192.png"
+                src={zeepzyLogo}
                 alt="Zeepzy Logo"
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 onError={(e) => {

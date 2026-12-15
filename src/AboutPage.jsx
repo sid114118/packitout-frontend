@@ -1,5 +1,6 @@
 import React from 'react';
 import ZeepzyWordmark from './ui/ZeepzyWordmark.jsx';
+import zeepzyLogo from './assets/zeepzy-logo.png';
 
 const BRAND_GREEN = '#16a34a';
 const BRAND_BLACK = '#0f172a';
@@ -87,7 +88,7 @@ export default function AboutPage({ onBack }) {
         {/* Small Brand Header */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <img
-            src="/icon-192.png"
+            src={zeepzyLogo}
             alt="Zeepzy Logo"
             style={{ width: '28px', height: '28px', borderRadius: '8px', objectFit: 'cover' }}
             onError={(e) => { e.currentTarget.style.display = 'none'; }}
@@ -175,7 +176,7 @@ export default function AboutPage({ onBack }) {
             overflow: 'hidden',
           }}>
             <img
-              src="/icon-192.png"
+              src={zeepzyLogo}
               alt="Zeepzy Logo"
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
               onError={(e) => {
