@@ -53,7 +53,7 @@ export default function Footer() {
           <ChatIcon size={24} color="#38bdf8" />
           <div>
             <div style={{ fontSize: '0.75rem', color: '#94a3b8', fontWeight: '600', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Need Help?</div>
-            <div style={{ fontSize: '0.95rem', color: '#fff', fontWeight: '700', marginTop: '2px' }}>support@packitout.com</div>
+            <div style={{ fontSize: '0.95rem', color: '#fff', fontWeight: '700', marginTop: '2px' }}>support@zeepzy.in</div>
           </div>
         </div>
 

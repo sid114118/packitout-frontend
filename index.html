@@ -1,54 +1,58 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <title>Zeepzy: Online Grocery &amp; Local Kirana Shopping App</title>
-    <meta name="description" content="Zeepzy is your local shopping app. Order groceries from verified neighbourhood kirana stores, upload handwritten Parchi, and get 10-minute counter pickup or delivery." />
-    <meta name="keywords" content="Zeepzy, zeepzy, zeepzy app, zeepzy grocery, online kirana, local grocery pickup, parchi order, grocery delivery" />
-    <link rel="canonical" href="https://packitout.in/" />
 
-    <!-- Open Graph / Facebook -->
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://packitout.in/" />
-    <meta property="og:title" content="Zeepzy: Online Grocery &amp; Local Kirana Shopping App" />
-    <meta property="og:description" content="Order groceries from nearby local shops, pickup-ready in 10 minutes. Order via app or handwritten Parchi." />
-    <meta property="og:image" content="https://packitout.in/zeepzy-icon-512.png" />
-    <meta property="og:site_name" content="Zeepzy" />
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Zeepzy: Online Grocery &amp; Local Kirana Shopping App</title>
+  <meta name="description"
+    content="Zeepzy is your local shopping app. Order groceries from verified neighbourhood kirana stores, upload handwritten Parchi, and get 10-minute counter pickup or delivery." />
+  <meta name="keywords"
+    content="Zeepzy, zeepzy, zeepzy app, zeepzy grocery, online kirana, local grocery pickup, parchi order, grocery delivery" />
+  <link rel="canonical" href="https://zeepzy.in/" />
 
-    <!-- Twitter -->
-    <meta name="twitter:card" content="summary" />
-    <meta name="twitter:url" content="https://packitout.in/" />
-    <meta name="twitter:title" content="Zeepzy: Online Grocery &amp; Local Kirana Shopping App" />
-    <meta name="twitter:description" content="Order groceries from nearby local shops, pickup-ready in 10 minutes." />
-    <meta name="twitter:image" content="https://packitout.in/zeepzy-icon-512.png" />
+  <!-- Open Graph / Facebook -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://zeepzy.in/" />
+  <meta property="og:title" content="Zeepzy: Online Grocery &amp; Local Kirana Shopping App" />
+  <meta property="og:description"
+    content="Order groceries from nearby local shops, pickup-ready in 10 minutes. Order via app or handwritten Parchi." />
+  <meta property="og:image" content="https://zeepzy.in/zeepzy-icon-512.png" />
+  <meta property="og:site_name" content="Zeepzy" />
 
-    <!-- Google Search & Brand Knowledge Graph -->
-    <script type="application/ld+json">
+  <!-- Twitter -->
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:url" content="https://zeepzy.in/" />
+  <meta name="twitter:title" content="Zeepzy: Online Grocery &amp; Local Kirana Shopping App" />
+  <meta name="twitter:description" content="Order groceries from nearby local shops, pickup-ready in 10 minutes." />
+  <meta name="twitter:image" content="https://zeepzy.in/zeepzy-icon-512.png" />
+
+  <!-- Google Search & Brand Knowledge Graph -->
+  <script type="application/ld+json">
     {
       "@context": "https://schema.org",
       "@graph": [
         {
           "@type": "Organization",
-          "@id": "https://packitout.in/#organization",
+          "@id": "https://zeepzy.in/#organization",
           "name": "Zeepzy",
           "legalName": "Agentic Services Pvt. Ltd.",
-          "url": "https://packitout.in/",
+          "url": "https://zeepzy.in/",
           "logo": {
             "@type": "ImageObject",
-            "url": "https://packitout.in/zeepzy-icon-512.png",
+            "url": "https://zeepzy.in/zeepzy-icon-512.png",
             "width": 512,
             "height": 512
           }
         },
         {
           "@type": "WebSite",
-          "@id": "https://packitout.in/#website",
-          "url": "https://packitout.in/",
+          "@id": "https://zeepzy.in/#website",
+          "url": "https://zeepzy.in/",
           "name": "Zeepzy",
           "description": "Online Grocery & Local Kirana Shopping Partner",
           "publisher": {
-            "@id": "https://packitout.in/#organization"
+            "@id": "https://zeepzy.in/#organization"
           }
         },
         {
@@ -56,7 +60,7 @@
           "name": "Zeepzy",
           "applicationCategory": "ShoppingApplication",
           "operatingSystem": "All",
-          "url": "https://packitout.in/",
+          "url": "https://zeepzy.in/",
           "offers": {
             "@type": "Offer",
             "price": "0",
@@ -66,38 +70,40 @@
       ]
     }
     </script>
-    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
-    <meta http-equiv="Pragma" content="no-cache" />
-    <meta http-equiv="Expires" content="0" />
-    <script>
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.getRegistrations().then(function(regs) {
-          for (var r of regs) { r.unregister(); }
-        });
-      }
-    </script>
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <meta http-equiv="Pragma" content="no-cache" />
+  <meta http-equiv="Expires" content="0" />
+  <script>
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.getRegistrations().then(function (regs) {
+        for (var r of regs) { r.unregister(); }
+      });
+    }
+  </script>
 
-    <!-- PWA: install + branding. theme-color colours the Android status bar
+  <!-- PWA: install + branding. theme-color colours the Android status bar
          when the app is installed; apple-touch-icon is the iOS home-screen
          icon (iOS ignores manifest icons). -->
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="theme-color" content="#16a34a" />
-    <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link rel="icon" type="image/png" href="/favicon-96.png" sizes="96x96" />
-    <link rel="icon" type="image/png" href="/zeepzy-icon-192.png" sizes="192x192" />
-    <link rel="apple-touch-icon" href="/zeepzy-icon-512.png" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-    <meta name="apple-mobile-web-app-title" content="Zeepzy" />
-  </head>
-  <body style="margin: 0;">
-    <div id="root"></div>
-    <!-- <script src="https://app.agenticservices.in/widget.js"
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="theme-color" content="#16a34a" />
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" href="/favicon-96.png" sizes="96x96" />
+  <link rel="icon" type="image/png" href="/zeepzy-icon-192.png" sizes="192x192" />
+  <link rel="apple-touch-icon" href="/zeepzy-icon-512.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Zeepzy" />
+</head>
+
+<body style="margin: 0;">
+  <div id="root"></div>
+  <!-- <script src="https://app.agenticservices.in/widget.js"
   data-site-id="packitout"
   data-bot-name="Ava"
   data-color="#0056D2"
   data-position="right"
 ></script> -->
-    <script type="module" src="/src/main.jsx"></script>
-  </body>
+  <script type="module" src="/src/main.jsx"></script>
+</body>
+
 </html>
