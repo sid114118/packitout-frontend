@@ -3,19 +3,19 @@ import React, { useEffect } from 'react';
 const SECTIONS = [
   {
     title: '1. Use of the App',
-    body: 'PackItOut connects customers with nearby grocery and daily-essential shops. By using the app you confirm that the information you provide (name, phone, pincode, address) is accurate and that you are authorized to place orders from the registered account.',
+    body: 'Zeepzy connects customers with nearby grocery and daily-essential shops. By using the app you confirm that the information you provide (name, phone, pincode, address) is accurate and that you are authorized to place orders from the registered account.',
   },
   {
     title: '2. Orders, Pricing & Pickup',
     body: 'Item prices, availability and offers are set by the shop you order from and may change without notice. The pickup time you select is a request — the shop will try its best, but actual fulfilment depends on store load. "Urgent" orders are best-effort and typically ready within 15 minutes.',
   },
   {
-    title: '3. Payments & PackIt Coins',
-    body: 'Payments are either sent directly to the shop via UPI at checkout, or paid in person when you pick up your order. PackItOut does not hold or settle your money — UPI transfers go straight to the shop. PackIt Coins are a loyalty reward, hold no monetary value outside the app, can be capped at 10% of an order, and may be revoked if obtained fraudulently.',
+    title: '3. Payments & Zeepzy Coins',
+    body: 'Payments are either sent directly to the shop via UPI at checkout, or paid in person when you pick up your order. Zeepzy does not hold or settle your money — UPI transfers go straight to the shop. Zeepzy Coins are a loyalty reward, hold no monetary value outside the app, can be capped at 10% of an order, and may be revoked if obtained fraudulently.',
   },
   {
     title: '4. Cancellations & Refunds',
-    body: 'You can cancel an order before the shop accepts it. Once accepted, cancellations are at the shop’s discretion. Because UPI payments go directly to the shop, any money refund is issued by the shop themselves; PackIt Coins are auto-returned to your balance.',
+    body: 'You can cancel an order before the shop accepts it. Once accepted, cancellations are at the shop’s discretion. Because UPI payments go directly to the shop, any money refund is issued by the shop themselves; Zeepzy Coins are auto-returned to your balance.',
   },
   {
     title: '5. Customer Conduct',
@@ -27,7 +27,7 @@ const SECTIONS = [
   },
   {
     title: '7. Liability',
-    body: 'PackItOut is a marketplace platform. We are not responsible for the quality, packaging or expiry of products provided by partner shops, but we will help mediate disputes through the in-app complaint system.',
+    body: 'Zeepzy is a marketplace platform. We are not responsible for the quality, packaging or expiry of products provided by partner shops, but we will help mediate disputes through the in-app complaint system.',
   },
   {
     title: '8. Changes to these Terms',

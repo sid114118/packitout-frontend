@@ -1,6 +1,6 @@
 {
-  "name": "PackItOut",
-  "short_name": "PackItOut",
+  "name": "Zeepzy",
+  "short_name": "Zeepzy",
   "description": "Order groceries from nearby shops, pickup-ready in minutes.",
   "start_url": "/",
   "scope": "/",

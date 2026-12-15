@@ -41,8 +41,8 @@ const itemToCartProduct = (item) => ({
 const fmtINR = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 
 const TABS = [
-  { key: 'all',       label: 'All' },
-  { key: 'live',      label: 'Live' },
+  { key: 'all', label: 'All' },
+  { key: 'live', label: 'Live' },
   { key: 'delivered', label: 'Picked Up' },
   { key: 'cancelled', label: 'Cancelled' },
 ];
@@ -67,7 +67,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
           return parsed.filter(o => o && typeof o === 'object');
         }
       }
-    } catch {}
+    } catch { }
     return [];
   });
   const [loading, setLoading] = useState(!initialCacheLoaded);
@@ -89,7 +89,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
       if (!res.ok) return;
       const data = await res.json();
       setKhataInfo(data);
-    } catch {}
+    } catch { }
   };
 
   const handleShareBasket = async (basket) => {
@@ -98,7 +98,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
       const u = userRaw ? JSON.parse(userRaw) : null;
       if (!u || !u.sessionToken) return triggerToast("Please log in to share baskets.", "error");
       const token = u.sessionToken;
-      
+
       triggerToast("Preparing share link...");
       const res = await fetch(`${BASE_URL}/shared-baskets`, {
         method: 'POST',
@@ -107,14 +107,14 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
       });
       if (!res.ok) throw new Error();
       const data = await res.json();
-      
+
       const shareUrl = `${window.location.origin}/#/shared-basket/${data.id}`;
       const shareData = {
-        title: `PackItOut Basket: ${basket.name}`,
-        text: `Check out my ${basket.name} basket on PackItOut!`,
+        title: `Zeepzy Basket: ${basket.name}`,
+        text: `Check out my ${basket.name} basket on Zeepzy!`,
         url: shareUrl
       };
-      
+
       if (navigator.share) {
         await navigator.share(shareData);
       } else {
@@ -153,7 +153,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
 
     const newBaskets = baskets.map(b => b.id === basket.id ? { ...b, lastOrderedAt: Date.now() } : b);
     saveBaskets(newBaskets);
-    
+
     triggerToast(`Added ${basket.items.length} items to cart!`, "success");
     setCheckoutBasketId(null);
     window.location.hash = "#cart";
@@ -193,7 +193,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
           .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
         setOrders(myOrders);
         setLoading(false);
-        try { localStorage.setItem(cacheKey, JSON.stringify(myOrders)); } catch {}
+        try { localStorage.setItem(cacheKey, JSON.stringify(myOrders)); } catch { }
       })
       .catch(() => setLoading(false));
   };
@@ -201,12 +201,12 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
   useEffect(() => {
     fetchOrders();
     fetchUserKhata();
-    
+
     // Connect to SSE for real-time updates when the shop accepts/packs orders
     if (!user || !user.sessionToken) return;
     const sseUrl = `${BASE_URL.replace(/\/api$/, '')}/user-events/${user._id}?token=${user.sessionToken}`;
     const eventSource = new EventSource(sseUrl);
-    
+
     let sseTimeout;
     let khataSseTimeout;
     eventSource.addEventListener('refresh_orders', () => {
@@ -228,7 +228,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
         fetchOrders();
       }, 400);
     });
-    
+
     // ⚡ Backup polling safety net (every 12s) in case Hostinger proxy drops or buffers SSE
     const pollInterval = setInterval(() => {
       if (document.visibilityState === 'visible') {
@@ -241,7 +241,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
     };
     window.addEventListener('focus', onVisible);
     document.addEventListener('visibilitychange', onVisible);
-    
+
     return () => {
       clearTimeout(sseTimeout);
       clearTimeout(khataSseTimeout);
@@ -267,7 +267,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
     const cancelledStatus = 'Cancelled ❌ (by customer)';
     const optimisticallyUpdated = orders.map(o => o._id === orderId ? { ...o, status: cancelledStatus } : o);
     setOrders(optimisticallyUpdated);
-    try { localStorage.setItem(cacheKey, JSON.stringify(optimisticallyUpdated)); } catch {}
+    try { localStorage.setItem(cacheKey, JSON.stringify(optimisticallyUpdated)); } catch { }
 
     // Cancel now routes through /user-cancel so coins are refunded (and any
     // UPI receipt is flagged for the shop to action manually). Requires the
@@ -284,7 +284,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
       } else {
         // Rollback on rejection
         setOrders(prevOrders);
-        try { localStorage.setItem(cacheKey, JSON.stringify(prevOrders)); } catch {}
+        try { localStorage.setItem(cacheKey, JSON.stringify(prevOrders)); } catch { }
         const err = await res.json().catch(() => ({}));
         if (res.status === 401) {
           triggerToast("Session expired — please log out and log back in.", "error");
@@ -294,7 +294,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
       }
     } catch (err) {
       setOrders(prevOrders);
-      try { localStorage.setItem(cacheKey, JSON.stringify(prevOrders)); } catch {}
+      try { localStorage.setItem(cacheKey, JSON.stringify(prevOrders)); } catch { }
       triggerToast("Network error. Try again.", "error");
     }
   };
@@ -325,7 +325,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
         }
         triggerToast(`🔔 Shopkeeper alerted! Show Token #${shortId} at the counter.`, "success");
         if (typeof navigator !== 'undefined' && navigator.vibrate) {
-          try { navigator.vibrate([120, 60, 180]); } catch (e) {}
+          try { navigator.vibrate([120, 60, 180]); } catch (e) { }
         }
       } else {
         const err = await res.json().catch(() => ({}));
@@ -350,7 +350,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
         if (action === "accept") {
           triggerToast("Khata payment approved! Added to your Store Khata 📒", "success");
           if (typeof navigator !== 'undefined' && navigator.vibrate) {
-            try { navigator.vibrate([100, 50, 100]); } catch (e) {}
+            try { navigator.vibrate([100, 50, 100]); } catch (e) { }
           }
           setOrders(prev => prev.map(o => o._id === orderId ? {
             ...o,
@@ -473,7 +473,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
   // ── RENDER ───────────────────────────────────────────────
   return (
     <div style={{ backgroundColor: '#f8fafc', minHeight: '100vh', paddingBottom: '90px', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
-      
+
       {checkoutBasketId && checkoutBasketObj && (
         <>
           <div onClick={() => setCheckoutBasketId(null)} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(15,23,42,0.6)', zIndex: 99999, backdropFilter: 'blur(4px)' }} />
@@ -551,7 +551,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
           </h2>
           {orders.length > 0 && (
             <div style={{ marginTop: '4px', fontSize: '0.85rem', color: 'rgba(255,255,255,0.88)', fontWeight: 600 }}>
-              You've spent <span style={{ color: '#fff', fontWeight: 800 }}>{fmtINR(stats.totalSpent)}</span> with PackItOut
+              You've spent <span style={{ color: '#fff', fontWeight: 800 }}>{fmtINR(stats.totalSpent)}</span> with Zeepzy
             </div>
           )}
         </div>
@@ -796,7 +796,7 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
                 isRespondingKhata={isRespondingKhata}
               />
             ))}
-            
+
             {/* SAVED BASKETS INJECTED HERE (Option 1) */}
             {activeTab === 'all' && !searchQ && (
               <div style={{ marginTop: liveFiltered.length > 0 ? '12px' : '0', marginBottom: '12px', animation: 'opFade 0.4s ease-out' }}>
@@ -804,21 +804,21 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
                   Your Saved Baskets
                 </h3>
                 <div className="op-hide-scroll" style={{ display: 'flex', gap: '12px', overflowX: 'auto', padding: '4px 4px 12px 4px', margin: '0 -4px' }}>
-                  
+
                   {baskets.map((basket, i) => {
                     const price = basket.items.reduce((sum, item) => sum + (Number(item.sellingPrice || item.mrp) * (item.qty || 1)), 0);
                     const colors = i % 2 === 0 ? { bg: 'linear-gradient(135deg, #dcfce7 0%, #bbf7d0 100%)', border: 'rgba(34, 197, 94, 0.15)', text: '#14532d', subtext: '#166534', btn: '#16a34a', shadow: 'rgba(22, 163, 74, 0.3)' } : { bg: 'linear-gradient(135deg, #fef2f2 0%, #fee2e2 100%)', border: 'rgba(239, 68, 68, 0.15)', text: '#7f1d1d', subtext: '#991b1b', btn: '#ef4444', shadow: 'rgba(239, 68, 68, 0.3)' };
                     return (
-                      <div 
-                        key={basket.id} 
-                        className="op-press" 
+                      <div
+                        key={basket.id}
+                        className="op-press"
                         onClick={() => handleOpenBasket(basket.id)}
                         style={{ cursor: 'pointer', flexShrink: 0, width: '220px', background: colors.bg, borderRadius: '20px', padding: '16px', border: '1px solid rgba(255,255,255,0.4)', boxShadow: `0 8px 20px ${colors.border}`, display: 'flex', flexDirection: 'column', gap: '14px', position: 'relative', overflow: 'hidden' }}
                       >
                         <div aria-hidden="true" style={{ position: 'absolute', top: '-10px', right: '-10px', fontSize: '4rem', opacity: 0.1, transform: 'rotate(15deg)' }}>{basket.emoji || '🛒'}</div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', position: 'relative', zIndex: 1 }}>
                           <div style={{ fontSize: '1.8rem' }}>{basket.emoji || '🛒'}</div>
-                          <button 
+                          <button
                             onClick={(e) => { e.stopPropagation(); handleShareBasket(basket); }}
                             style={{ background: 'linear-gradient(135deg, #3b82f6 0%, #2563eb 100%)', border: 'none', borderRadius: '12px', padding: '8px', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#fff', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.3)' }}
                           >
@@ -829,8 +829,8 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
                           <div style={{ fontSize: '1.05rem', fontWeight: 800, color: colors.text, marginBottom: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{basket.name}</div>
                           <div style={{ fontSize: '0.85rem', color: colors.subtext, fontWeight: 600 }}>{basket.items.length} Items • ₹{price.toLocaleString()}</div>
                         </div>
-                        <button 
-                          onClick={(e) => { e.stopPropagation(); handleCheckoutBasket(basket); }} 
+                        <button
+                          onClick={(e) => { e.stopPropagation(); handleCheckoutBasket(basket); }}
                           style={{ width: '100%', padding: '12px', background: colors.btn, color: '#fff', borderRadius: '14px', border: 'none', fontWeight: 800, fontSize: '0.9rem', cursor: 'pointer', boxShadow: `0 4px 12px ${colors.shadow}`, position: 'relative', zIndex: 1, textShadow: '0 1px 2px rgba(0,0,0,0.1)' }}
                         >
                           Add to Cart
@@ -838,12 +838,12 @@ export default function OrdersPage({ user, onExit, onAddToCart, cart, setCart })
                       </div>
                     );
                   })}
-                  
+
                   <div onClick={() => window.location.hash = "#baskets"} className="op-press" style={{ flexShrink: 0, width: '140px', background: '#fff', borderRadius: '20px', padding: '16px', border: '2px dashed #cbd5e1', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '10px', cursor: 'pointer' }}>
                     <div style={{ width: '44px', height: '44px', borderRadius: '50%', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#475569' }}>
                       <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
                     </div>
-                    <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#475569', textAlign: 'center', lineHeight: 1.2 }}>View &<br/>Manage</div>
+                    <div style={{ fontSize: '0.85rem', fontWeight: 700, color: '#475569', textAlign: 'center', lineHeight: 1.2 }}>View &<br />Manage</div>
                   </div>
 
                 </div>

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import StorefrontIcon from '../ui/StorefrontIcon.jsx';
+import ZeepzyWordmark from '../ui/ZeepzyWordmark.jsx';
 import { openWhatsAppChat } from '../utils/whatsappShare.js';
 
 const BRAND_GREEN = '#16a34a';
@@ -86,7 +87,7 @@ export default function HomeFooter({ signInNudge = null }) {
   };
 
   const handleOpenWhatsAppSupport = () => {
-    openWhatsAppChat('919999999999', 'Namaste PackItOut team! I have a question about shopping / orders on PackItOut.');
+    openWhatsAppChat('919999999999', 'Namaste Zeepzy team! I have a question about shopping / orders on Zeepzy.');
   };
 
   return (
@@ -101,7 +102,7 @@ export default function HomeFooter({ signInNudge = null }) {
     }}>
       <div style={{ maxWidth: '1000px', margin: '0 auto' }}>
 
-        {/* TOP STRIP: APP LOGO + CUSTOM BRAND COLORING (Pack[green] It[black] Out[red]) + BACK TO TOP */}
+        {/* TOP STRIP: APP LOGO + ZEEPZY WORDMARK + BACK TO TOP */}
         <div style={{
           display: 'flex',
           justifyContent: 'space-between',
@@ -129,7 +130,7 @@ export default function HomeFooter({ signInNudge = null }) {
             }}>
               <img
                 src="/icon-192.png"
-                alt="PackItOut Logo"
+                alt="Zeepzy Logo"
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 onError={(e) => {
                   e.currentTarget.style.display = 'none';
@@ -138,13 +139,9 @@ export default function HomeFooter({ signInNudge = null }) {
             </div>
 
             <div>
-              {/* Wordmark: Pack (Green) It (Black) Out (Red) - OFFICIAL removed */}
+              {/* Custom Zeepzy Wordmark matching brand image */}
               <div style={{ display: 'flex', alignItems: 'center' }}>
-                <span style={{ fontSize: '1.55rem', fontWeight: 900, letterSpacing: '-0.5px', lineHeight: 1.1 }}>
-                  <span style={{ color: BRAND_GREEN }}>Pack</span>
-                  <span style={{ color: BRAND_BLACK }}>It</span>
-                  <span style={{ color: PARCHI_RED }}>Out</span>
-                </span>
+                <ZeepzyWordmark height={28} />
               </div>
               <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600, marginTop: '3px' }}>
                 Aapka Digital Kirana & Local Shopping Partner
@@ -578,7 +575,7 @@ export default function HomeFooter({ signInNudge = null }) {
                       onClick={() => handleNav('#shop')}
                       style={{ background: 'none', border: 'none', padding: 0, color: '#475569', fontSize: '0.84rem', fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}
                     >
-                      📈 Sell Online with PackItOut
+                      📈 Sell Online with Zeepzy
                     </button>
                   </li>
                 </ul>
@@ -639,7 +636,7 @@ export default function HomeFooter({ signInNudge = null }) {
                       onClick={() => handleNav('#about')}
                       style={{ background: 'none', border: 'none', padding: 0, color: '#0f172a', fontSize: '0.84rem', fontWeight: 800, cursor: 'pointer', textAlign: 'left', display: 'flex', alignItems: 'center', gap: '6px' }}
                     >
-                      <span>ℹ️</span> About PackItOut (Our Mission)
+                      <span>ℹ️</span> About Zeepzy (Our Mission)
                     </button>
                   </li>
                   <li>
@@ -712,7 +709,7 @@ export default function HomeFooter({ signInNudge = null }) {
             <span style={{ fontSize: '2rem' }}>📱</span>
             <div>
               <div style={{ fontWeight: 900, fontSize: '0.96rem', color: '#ffffff' }}>
-                PackItOut Fast Web App
+                Zeepzy Fast Web App
               </div>
               <div style={{ fontSize: '0.78rem', color: '#dcfce7', marginTop: '2px', fontWeight: 600 }}>
                 Install on your phone for instant reorders & real-time updates!
@@ -776,7 +773,7 @@ export default function HomeFooter({ signInNudge = null }) {
               onClick={() => handleNav('#about')}
               style={{ background: 'none', border: 'none', padding: 0, color: BRAND_GREEN, fontWeight: 800, fontSize: '0.76rem', cursor: 'pointer', textDecoration: 'underline' }}
             >
-              About PackItOut
+              About Zeepzy
             </button>
           </div>
         </div>
@@ -833,7 +830,7 @@ export default function HomeFooter({ signInNudge = null }) {
             <div style={{ fontSize: '0.84rem', color: '#334155', lineHeight: 1.6 }}>
               {activeModal === 'privacy' && (
                 <>
-                  <p><strong>PackItOut Privacy Commitment:</strong> We respect your privacy and protect your personal information.</p>
+                  <p><strong>Zeepzy Privacy Commitment:</strong> We respect your privacy and protect your personal information.</p>
                   <p><strong>1. Information We Collect:</strong> When placing an order, we collect your phone number, delivery/pickup address, and store preference to process and fulfill your orders.</p>
                   <p><strong>2. Direct Store Communication:</strong> Your contact details are shared only with the verified local shopkeeper fulfilling your order.</p>
                   <p><strong>3. Security:</strong> We never sell your personal data to third parties. All payments are handled directly via secure UPI or cash on pickup.</p>
@@ -842,8 +839,8 @@ export default function HomeFooter({ signInNudge = null }) {
 
               {activeModal === 'terms' && (
                 <>
-                  <p><strong>Welcome to PackItOut:</strong> By using our platform, you agree to these Terms of Service.</p>
-                  <p><strong>1. Local Marketplace:</strong> PackItOut connects local customers with verified neighbourhood retail shops. Product quality, pricing, and availability are managed directly by each shop.</p>
+                  <p><strong>Welcome to Zeepzy:</strong> By using our platform, you agree to these Terms of Service.</p>
+                  <p><strong>1. Local Marketplace:</strong> Zeepzy connects local customers with verified neighbourhood retail shops. Product quality, pricing, and availability are managed directly by each shop.</p>
                   <p><strong>2. Order Pickup & Delivery:</strong> Customers may choose counter pickup or doorstep delivery as offered by the respective shop.</p>
                   <p><strong>3. Direct Payments:</strong> Direct UPI payments are transferred straight to the shopkeeper's registered UPI ID with ₹0 gateway commissions.</p>
                 </>
@@ -860,8 +857,8 @@ export default function HomeFooter({ signInNudge = null }) {
 
               {activeModal === 'faq' && (
                 <>
-                  <p><strong>Q: How does PackItOut work?</strong><br />A: Select your nearby local store, add items to cart, or upload a handwritten Parchi. The shopkeeper packs your order so you can collect it in minutes or get it delivered!</p>
-                  <p><strong>Q: What are Loyalty Coins?</strong><br />A: Every order earns you PackItOut Loyalty Coins that you can redeem for instant cash discounts on future orders.</p>
+                  <p><strong>Q: How does Zeepzy work?</strong><br />A: Select your nearby local store, add items to cart, or upload a handwritten Parchi. The shopkeeper packs your order so you can collect it in minutes or get it delivered!</p>
+                  <p><strong>Q: What are Loyalty Coins?</strong><br />A: Every order earns you Zeepzy Loyalty Coins that you can redeem for instant cash discounts on future orders.</p>
                   <p><strong>Q: Can I order on WhatsApp?</strong><br />A: Yes! You can share your cart or order directly with your local store via WhatsApp.</p>
                 </>
               )}

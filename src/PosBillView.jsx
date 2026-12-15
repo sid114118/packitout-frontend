@@ -4,6 +4,7 @@ import { cdnImage } from './utils/cloudinaryUrl.js';
 import { useToast } from './ui/DialogProvider.jsx';
 import { toWhatsAppPhone, getWhatsAppUrl } from './utils/whatsappShare.js';
 import { downloadReceiptPdf, extractKhataMeta } from './utils/billReceiptGenerator.js';
+import ZeepzyWordmark from './ui/ZeepzyWordmark.jsx';
 
 export default function PosBillView({ orderId, onSetCartAndGo, onGoToShopStore }) {
   const toast = useToast();
@@ -677,8 +678,8 @@ export default function PosBillView({ orderId, onSetCartAndGo, onGoToShopStore }
             </div>
           </div>
 
-          <div style={{ textAlign: 'center', padding: '8px 16px 14px', fontSize: '0.72rem', color: '#94a3b8' }}>
-            Powered by <strong>PackItOut</strong> • Smart Local Store & Digital Billing
+          <div style={{ textAlign: 'center', padding: '8px 16px 14px', fontSize: '0.72rem', color: '#94a3b8', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '5px', flexWrap: 'wrap' }}>
+            <span>Powered by</span> <ZeepzyWordmark height={13} /> <span>• Smart Local Store &amp; Digital Billing</span>
           </div>
         </div>
       </div>

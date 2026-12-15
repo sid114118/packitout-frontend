@@ -48,8 +48,8 @@ export default function ManageBaskets({ onBack, onAddToCart, cart, setCart }) {
       
       const shareUrl = `${window.location.origin}/#/shared-basket/${data.id}`;
       const shareData = {
-        title: `PackItOut Basket: ${basket.name}`,
-        text: `Check out my ${basket.name} basket on PackItOut!`,
+        title: `Zeepzy Basket: ${basket.name}`,
+        text: `Check out my ${basket.name} basket on Zeepzy!`,
         url: shareUrl
       };
       

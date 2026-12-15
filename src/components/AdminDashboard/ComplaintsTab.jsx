@@ -73,7 +73,7 @@ export default function ComplaintsTab() {
   const handleReply = async (id, message) => {
     const res = await adminFetch(`/complaints/${id}/replies`, {
       method: 'POST',
-      body: JSON.stringify({ authorType: 'admin', authorName: 'PackItOut Support', message }),
+      body: JSON.stringify({ authorType: 'admin', authorName: 'Zeepzy Support', message }),
     });
     if (!res.ok) throw new Error('Could not send reply.');
     const updated = await res.json();
@@ -202,7 +202,7 @@ export default function ComplaintsTab() {
                 <ComplaintReplyThread
                   replies={c.replies}
                   composerLabel="Reply as admin"
-                  composerPlaceholder="Respond on behalf of PackItOut Support…"
+                  composerPlaceholder="Respond on behalf of Zeepzy Support…"
                   onSubmit={(msg) => handleReply(c._id, msg)}
                 />
               </div>

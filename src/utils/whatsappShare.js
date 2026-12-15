@@ -252,7 +252,7 @@ export function buildShopToCustomerWhatsApp(order, shopData, mode = 'ready') {
     `🔑 *Pickup Token: #${shortId}*`,
     ...(billUrl ? [``, `📄 *View Web Receipt & Reorder Online:*`, billUrl] : []),
     ``,
-    `_Thank you for shopping with ${shopName} on PackItOut!_ 🙏`,
+    `_Thank you for shopping with ${shopName} on Zeepzy!_ 🙏`,
   ];
   return sanitizeWhatsAppText(lines.join('\n'));
 }
@@ -268,10 +268,10 @@ export function buildCustomerToShopWhatsApp(order, customerUser) {
   const payLabel = getPaymentSummary(order);
 
   const lines = [
-    `🛒 *New PackItOut Order #${shortId}*`,
+    `🛒 *New Zeepzy Order #${shortId}*`,
     `🏪 *${shopName}*`,
     ``,
-    `Namaste! I have placed an order on PackItOut:`,
+    `Namaste! I have placed an order on Zeepzy:`,
     ``,
     `📦 *Items (${itemCount}):*`,
     itemsText,
@@ -318,7 +318,7 @@ export function buildParchiBillWhatsApp(parchi, shopData = {}) {
   if (storeUrl) {
     lines.push(
       ``,
-      `✅ *Open PackItOut (My Parchi Bills) to Pay via UPI or Choose Pay on Pickup:*`,
+      `✅ *Open Zeepzy (My Parchi Bills) to Pay via UPI or Choose Pay on Pickup:*`,
       storeUrl
     );
   }

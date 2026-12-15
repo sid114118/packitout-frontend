@@ -62,7 +62,7 @@ export default function ParchiBillModal({ open, onClose, user }) {
     const bill = parchi.bill || {};
     if (!bill.shopUpiId) { toast('Shop has not set a UPI ID yet.', 'error'); return; }
     const shortId = parchi._id.slice(-5).toUpperCase();
-    const note = `PackItOut Parchi #${shortId}`;
+    const note = `Zeepzy Parchi #${shortId}`;
     const params = new URLSearchParams({
       pa: bill.shopUpiId,
       pn: bill.shopName || 'Shop',

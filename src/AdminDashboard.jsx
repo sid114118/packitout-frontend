@@ -13,6 +13,7 @@ import BrandRankingTab from './components/AdminDashboard/BrandRankingTab';
 import AnalyticsTab from './components/AdminDashboard/AnalyticsTab';
 import AdminRequestsTab from './components/AdminDashboard/AdminRequestsTab.jsx';
 import CampaignsTab from './components/AdminDashboard/CampaignsTab.jsx';
+import ZeepzyWordmark from './ui/ZeepzyWordmark.jsx';
 
 export default function AdminDashboard({ onExit }) {
   const toast = useToast();
@@ -249,7 +250,10 @@ export default function AdminDashboard({ onExit }) {
   return (
     <div style={{ backgroundColor: '#f1f5f9', minHeight: '100vh', fontFamily: 'sans-serif', paddingBottom: '50px' }}>
       <nav style={{ backgroundColor: '#0f172a', color: 'white', padding: '12px 25px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', position: 'sticky', top: 0, zIndex: 20, boxShadow: '0 2px 10px rgba(0,0,0,0.15)' }}>
-        <h2 style={{ margin: 0, color: '#10b981', fontSize: '1.3rem', fontWeight: 800, letterSpacing: '-0.5px' }}>PackItOut ADMIN</h2>
+        <h2 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', gap: '8px', color: '#10b981', fontSize: '1.1rem', fontWeight: 800, letterSpacing: '0.5px' }}>
+          <ZeepzyWordmark height={22} />
+          <span>ADMIN</span>
+        </h2>
         <button onClick={handleLogout} style={{ background: '#ef4444', color: 'white', border: 'none', padding: '6px 14px', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer', fontSize: '0.85rem' }}>Logout</button>
       </nav>
 

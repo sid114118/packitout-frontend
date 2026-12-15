@@ -1,5 +1,6 @@
 import React from 'react';
 import ChatIcon from './ui/ChatIcon.jsx';
+import ZeepzyWordmark from './ui/ZeepzyWordmark.jsx';
 
 export default function Footer() {
   return (
@@ -14,9 +15,9 @@ export default function Footer() {
         
         {/* 🌟 BRAND SECTION */}
         <div style={{ marginBottom: '30px' }}>
-          <h2 style={{ fontSize: '1.8rem', fontWeight: '900', color: '#fff', margin: '0 0 10px 0', letterSpacing: '-0.5px' }}>
-            PackIt<span style={{ color: '#22c55e' }}>Out</span>
-          </h2>
+          <div style={{ margin: '0 0 10px 0' }}>
+            <ZeepzyWordmark height={30} />
+          </div>
           <p style={{ fontSize: '0.9rem', color: '#94a3b8', lineHeight: '1.5', margin: 0, maxWidth: '300px' }}>
             Your neighborhood quick-commerce partner. Pack online, collect in minutes, skip the line.
           </p>
@@ -60,7 +61,7 @@ export default function Footer() {
 
         {/* ⚖️ COPYRIGHT */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem', color: '#64748b', fontWeight: '500' }}>
-          <span>© {new Date().getFullYear()} PackItOut. All rights reserved.</span>
+          <span>© {new Date().getFullYear()} Zeepzy. All rights reserved.</span>
           <span style={{ display: 'flex', gap: '15px', fontSize: '1.2rem' }}>
             {/* Fake social icons */}
             <span style={{ cursor: 'pointer' }}>📸</span>

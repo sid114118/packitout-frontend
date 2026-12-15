@@ -143,7 +143,7 @@ export default function ComplaintsTab({ shop }) {
         />
 
         <div style={{ fontSize: '0.7rem', color: '#94a3b8', fontWeight: 700, marginTop: '8px' }}>
-          Final resolution is handled by the PackItOut admin team.
+          Final resolution is handled by the Zeepzy admin team.
         </div>
       </div>
     );

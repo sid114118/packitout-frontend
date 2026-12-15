@@ -1,4 +1,5 @@
 import React from 'react';
+import ZeepzyWordmark from './ui/ZeepzyWordmark.jsx';
 
 const BRAND_GREEN = '#16a34a';
 const BRAND_BLACK = '#0f172a';
@@ -19,7 +20,7 @@ export default function AboutPage({ onBack }) {
   };
 
   const handleOpenWhatsApp = () => {
-    const text = encodeURIComponent("Namaste PackItOut team! Mujhe apni dukaan PackItOut se jodna hai / PackItOut ke baare me jaanna hai.");
+    const text = encodeURIComponent("Namaste Zeepzy team! Mujhe apni dukaan Zeepzy se jodna hai / Zeepzy ke baare me jaanna hai.");
     window.open(`https://wa.me/91${SUPPORT_PHONE}?text=${text}`, '_blank');
   };
 
@@ -87,15 +88,11 @@ export default function AboutPage({ onBack }) {
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <img
             src="/icon-192.png"
-            alt="PackItOut Logo"
+            alt="Zeepzy Logo"
             style={{ width: '28px', height: '28px', borderRadius: '8px', objectFit: 'cover' }}
             onError={(e) => { e.currentTarget.style.display = 'none'; }}
           />
-          <span style={{ fontWeight: 900, fontSize: '1.1rem', letterSpacing: '-0.4px' }}>
-            <span style={{ color: BRAND_GREEN }}>Pack</span>
-            <span style={{ color: BRAND_BLACK }}>It</span>
-            <span style={{ color: PARCHI_RED }}>Out</span>
-          </span>
+          <ZeepzyWordmark height={20} />
         </div>
 
         <button
@@ -179,7 +176,7 @@ export default function AboutPage({ onBack }) {
           }}>
             <img
               src="/icon-192.png"
-              alt="PackItOut Logo"
+              alt="Zeepzy Logo"
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
               onError={(e) => {
                 e.currentTarget.style.display = 'none';
@@ -188,15 +185,12 @@ export default function AboutPage({ onBack }) {
           </div>
 
           <h1 style={{
-            fontSize: '2rem',
-            fontWeight: 900,
-            letterSpacing: '-0.8px',
-            margin: '0 0 10px',
+            margin: '0 0 12px',
             lineHeight: 1.2,
+            display: 'flex',
+            justifyContent: 'center',
           }}>
-            <span style={{ color: BRAND_GREEN }}>Pack</span>
-            <span style={{ color: BRAND_BLACK }}>It</span>
-            <span style={{ color: PARCHI_RED }}>Out</span>
+            <ZeepzyWordmark height={38} />
           </h1>
 
           <p style={{
@@ -259,7 +253,7 @@ export default function AboutPage({ onBack }) {
                 Hamara Mission: Save All Shopkeepers
               </h2>
               <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>
-                Kyun banaya gaya PackItOut?
+                Kyun banaya gaya Zeepzy?
               </div>
             </div>
           </div>
@@ -269,7 +263,7 @@ export default function AboutPage({ onBack }) {
           </p>
 
           <p style={{ fontSize: '0.92rem', color: '#334155', lineHeight: 1.7, margin: '0 0 18px' }}>
-            <strong>PackItOut is standard ko badalta hai.</strong> Hum koi private warehouse ya dark store nahi chalate. Hum aapke gali-mohalle ke usi vishwasu dukaandar ko wo saari modern technology dete hain jo badi companies ke paas hai — wo bhi <strong>₹0 commission</strong> aur direct UPI payment ke saath!
+            <strong>Zeepzy is standard ko badalta hai.</strong> Hum koi private warehouse ya dark store nahi chalate. Hum aapke gali-mohalle ke usi vishwasu dukaandar ko wo saari modern technology dete hain jo badi companies ke paas hai — wo bhi <strong>₹0 commission</strong> aur direct UPI payment ke saath!
           </p>
 
           {/* Comparison Table / Box */}
@@ -303,7 +297,7 @@ export default function AboutPage({ onBack }) {
               padding: '16px',
             }}>
               <div style={{ fontWeight: 900, color: '#166534', fontSize: '0.92rem', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <span>✅</span> The PackItOut Standard
+                <span>✅</span> The Zeepzy Standard
               </div>
               <ul style={{ margin: 0, paddingLeft: '18px', color: '#14532d', fontSize: '0.82rem', lineHeight: 1.6 }}>
                 <li>Local kirana aur dukaandar ki seedhi aamdani</li>
@@ -315,7 +309,7 @@ export default function AboutPage({ onBack }) {
           </div>
         </section>
 
-        {/* 3. PACKITOUT POWERFUL FEATURES */}
+        {/* 3. ZEEPZY POWERFUL FEATURES */}
         <section style={{ marginBottom: '28px' }}>
           <div style={{ textAlign: 'center', marginBottom: '20px' }}>
             <span style={{ fontSize: '0.78rem', fontWeight: 800, color: BRAND_GREEN, textTransform: 'uppercase', letterSpacing: '0.8px' }}>
@@ -550,14 +544,14 @@ export default function AboutPage({ onBack }) {
             paddingLeft: '14px',
           }}>
             &ldquo;Hum kisi corporate glass-tower se nahi, balki Gorakhpur (Uttar Pradesh) ki unhi galliyon aur dukaano se aate hain jahan subah se shaam tak mohalle ke dukaandar hamari har zaroorat poori karte hain. 
-            Jab humne dekha ki badi VC-funded apps in dukaandaro ko piche chhod rahi hain, humne sankalp liya ki hum PackItOut ko ek aisa standard banayenge jo har dukaan ki aamdani aur vishwas ko bachaye. 
-            PackItOut har us dukaandar aur customer ka platform hai jo local Bharat ke vishwas par vishwas rakhta hai.&rdquo;
+            Jab humne dekha ki badi VC-funded apps in dukaandaro ko piche chhod rahi hain, humne sankalp liya ki hum Zeepzy ko ek aisa standard banayenge jo har dukaan ki aamdani aur vishwas ko bachaye. 
+            Zeepzy har us dukaandar aur customer ka platform hai jo local Bharat ke vishwas par vishwas rakhta hai.&rdquo;
           </blockquote>
 
           <div style={{ marginTop: '18px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '10px' }}>
             <div>
               <div style={{ fontWeight: 900, color: '#f8fafc', fontSize: '0.95rem' }}>
-                Team PackItOut
+                Team Zeepzy
               </div>
               <div style={{ fontSize: '0.78rem', color: '#94a3b8' }}>
                 Gorakhpur, Uttar Pradesh, Bharat 🇮🇳
@@ -594,7 +588,7 @@ export default function AboutPage({ onBack }) {
             Kya Aapki Bhi Dukaan Hai?
           </h2>
           <p style={{ margin: '0 auto 16px', fontSize: '0.88rem', color: '#047857', maxWidth: '480px', lineHeight: 1.5, fontWeight: 600 }}>
-            Aaj hi apni dukaan ko PackItOut se jodein. Free digital POS billing, online customer orders, aur 100% direct profit.
+            Aaj hi apni dukaan ko Zeepzy se jodein. Free digital POS billing, online customer orders, aur 100% direct profit.
           </p>
 
           <div style={{

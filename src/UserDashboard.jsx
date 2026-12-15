@@ -148,8 +148,8 @@ export default function UserDashboard({ user, onExit, onLogout, onUserUpdate }) 
 
   const handleShareApp = async () => {
     const shareData = {
-      title: 'PackItOut',
-      text: 'Check out PackItOut - The easiest way to order from your local shops!',
+      title: 'Zeepzy',
+      text: 'Check out Zeepzy - The easiest way to order from your local shops!',
       url: window.location.origin
     };
     try {
@@ -281,7 +281,7 @@ export default function UserDashboard({ user, onExit, onLogout, onUserUpdate }) 
             }}>🚀</span>
             <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-start' }}>
               <span style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.95rem' }}>Share App</span>
-              <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 600 }}>Invite friends to PackItOut</span>
+              <span style={{ fontSize: '0.74rem', color: '#64748b', fontWeight: 600 }}>Invite friends to Zeepzy</span>
             </span>
           </span>
           <span style={{ color: '#94a3b8', fontSize: '1.2rem' }}>›</span>
@@ -385,7 +385,7 @@ export default function UserDashboard({ user, onExit, onLogout, onUserUpdate }) 
                 fontSize: '1.1rem',
               }}>ℹ️</span>
               <span>
-                <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.95rem' }}>About PackItOut</div>
+                <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.95rem' }}>About Zeepzy</div>
                 <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>Our Gorakhpur roots & mission for local dukaan</div>
               </span>
             </span>
@@ -410,7 +410,7 @@ export default function UserDashboard({ user, onExit, onLogout, onUserUpdate }) 
               }}>📜</span>
               <span>
                 <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.95rem' }}>Terms & Conditions</div>
-                <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>How PackItOut works</div>
+                <div style={{ fontSize: '0.78rem', color: '#64748b', fontWeight: 600, marginTop: '2px' }}>How Zeepzy works</div>
               </span>
             </span>
             <span style={{ color: '#94a3b8', fontSize: '1.2rem' }}>›</span>

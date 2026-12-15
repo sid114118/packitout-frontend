@@ -140,7 +140,7 @@ export default function ProfileHeader({
             }}>🪙</div>
             <div style={{ minWidth: 0 }}>
               <div style={{ fontSize: '0.66rem', color: '#64748b', fontWeight: 800, letterSpacing: '0.5px', textTransform: 'uppercase' }}>
-                PackIt Coins
+                Zeepzy Coins
               </div>
               <div style={{ fontSize: '1.15rem', fontWeight: 800, color: '#0f172a', marginTop: '2px', letterSpacing: '-0.3px' }}>
                 {coinBalance}

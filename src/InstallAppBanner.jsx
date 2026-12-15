@@ -93,7 +93,7 @@ export default function InstallAppBanner({ show = true }) {
       <div
         role="dialog"
         aria-modal="true"
-        aria-label="How to install PackItOut on iOS"
+        aria-label="How to install Zeepzy on iOS"
         style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.55)', zIndex: 99999, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '20px' }}
       >
         <div
@@ -101,8 +101,10 @@ export default function InstallAppBanner({ show = true }) {
           style={{ background: '#fff', borderRadius: '20px', maxWidth: '360px', width: '100%', padding: '24px', boxShadow: '0 20px 50px rgba(15,23,42,0.25)' }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
-            <div style={{ width: '40px', height: '40px', borderRadius: '12px', background: '#dcfce7', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.3rem' }}>📲</div>
-            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>Install PackItOut</div>
+            <div style={{ width: '40px', height: '40px', borderRadius: '12px', background: '#fff', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden', flexShrink: 0 }}>
+              <img src="/icon-192.png" alt="Zeepzy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+            </div>
+            <div style={{ fontSize: '1.05rem', fontWeight: 800, color: '#0f172a' }}>Install Zeepzy</div>
           </div>
           <ol style={{ paddingLeft: '20px', color: '#475569', fontSize: '0.92rem', lineHeight: 1.7, margin: '0 0 18px' }}>
             <li>Tap the <strong>Share</strong> button at the bottom of Safari</li>
@@ -123,7 +125,7 @@ export default function InstallAppBanner({ show = true }) {
   return (
     <div
       role="region"
-      aria-label="Install PackItOut as an app"
+      aria-label="Install Zeepzy as an app"
       style={{
         position: 'fixed',
         bottom: 'calc(76px + env(safe-area-inset-bottom, 0px))',
@@ -147,11 +149,11 @@ export default function InstallAppBanner({ show = true }) {
           to { transform: translateY(0); opacity: 1; }
         }
       `}</style>
-      <div aria-hidden="true" style={{ flexShrink: 0, width: '40px', height: '40px', borderRadius: '12px', background: 'rgba(255,255,255,0.18)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.4rem' }}>
-        🛍️
+      <div aria-hidden="true" style={{ flexShrink: 0, width: '40px', height: '40px', borderRadius: '12px', background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }}>
+        <img src="/icon-192.png" alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
       </div>
       <div style={{ flex: 1, minWidth: 0 }}>
-        <div style={{ fontWeight: 800, fontSize: '0.95rem', lineHeight: 1.2 }}>Install PackItOut</div>
+        <div style={{ fontWeight: 800, fontSize: '0.95rem', lineHeight: 1.2 }}>Install Zeepzy</div>
         <div style={{ fontSize: '0.78rem', opacity: 0.92, lineHeight: 1.3, marginTop: '2px' }}>
           Faster access + push alerts on your home screen.
         </div>

@@ -451,7 +451,7 @@ export async function createReceiptPdfFile(order, shopData) {
     pdf.setFont('helvetica', 'bold');
     pdf.setFontSize(7.5);
     pdf.setTextColor(217, 119, 6);
-    pdf.text(`+${coinsEarned} PackItOut Loyalty Coins Credited!`, widthMm / 2, y, { align: 'center' });
+    pdf.text(`+${coinsEarned} Zeepzy Loyalty Coins Credited!`, widthMm / 2, y, { align: 'center' });
     y += 4;
   }
 
@@ -486,7 +486,7 @@ export async function createReceiptPdfFile(order, shopData) {
   // Footer
   pdf.setFontSize(6.5);
   pdf.setTextColor(148, 163, 184);
-  pdf.text('Thank you for shopping local! Powered by PackItOut', widthMm / 2, y, { align: 'center' });
+  pdf.text('Thank you for shopping local! Powered by Zeepzy', widthMm / 2, y, { align: 'center' });
 
   const blob = pdf.output('blob');
   let file;
@@ -930,7 +930,7 @@ export async function createKhataStatementPdfFile(account, transactions = [], sh
 
   pdf.setFontSize(6.5);
   pdf.setTextColor(148, 163, 184);
-  pdf.text('Digital Khata Statement - Powered by PackItOut', widthMm / 2, y, { align: 'center' });
+  pdf.text('Digital Khata Statement - Powered by Zeepzy', widthMm / 2, y, { align: 'center' });
 
   const blob = pdf.output('blob');
   let file;
@@ -1002,7 +1002,7 @@ export function buildKhataWhatsAppMessage(account, shopData = {}, options = {}) 
       storefrontUrl
     );
   }
-  lines.push(``, `_Attached: Official PDF Statement • Powered by PackItOut_ 🙏`);
+  lines.push(``, `_Attached: Official PDF Statement • Powered by Zeepzy_ 🙏`);
   return sanitizeWhatsAppText(lines.join('\n'));
 }
 

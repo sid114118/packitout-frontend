@@ -737,7 +737,7 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
         {user?.coins > 0 && (
           <div style={{ backgroundColor: '#fff', padding: '16px', borderRadius: '20px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid #fef08a', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
             <div>
-              <strong style={{ color: '#854d0e', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.95rem', fontWeight: '800' }}>🪙 PackIt Coins</strong>
+              <strong style={{ color: '#854d0e', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.95rem', fontWeight: '800' }}>🪙 Zeepzy Coins</strong>
               <div style={{ fontSize: '0.75rem', color: '#ca8a04', marginTop: '4px', fontWeight: '700' }}>
                 Balance: {Math.round(user.coins)} • Max usable: ₹{maxUsableDiscount.toFixed(2)}
               </div>

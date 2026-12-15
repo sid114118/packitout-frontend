@@ -813,7 +813,7 @@ export default function CounterPosTab({
           Bill walk-in customers in 5 seconds with a Barcode Scanner or quick loose item buttons, display dynamic scan-to-pay UPI QR codes, print crisp thermal receipts, and turn walk-in shoppers into repeat online buyers via WhatsApp!
         </p>
         <div style={{ display: 'inline-block', background: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', padding: '12px 20px', borderRadius: '12px', fontWeight: 800, fontSize: '0.88rem' }}>
-          🔒 This feature is enabled by PackItOut Admin. Contact support to activate Counter POS for your shop!
+          🔒 This feature is enabled by Zeepzy Admin. Contact support to activate Counter POS for your shop!
         </div>
       </div>
     );

@@ -1,6 +1,6 @@
 {
   "appId": "com.packitout.partner",
-  "appName": "PackItOut Partner",
+  "appName": "Zeepzy",
   "webDir": "dist",
   "plugins": {
     "FirebaseAuthentication": {
