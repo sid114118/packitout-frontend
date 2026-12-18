@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useToast, useConfirm } from './ui/DialogProvider.jsx';
 import ParchiReviewModal from './ParchiReviewModal.jsx';
 import { BASE_URL } from './utils/api.js';
+import { cdnImage } from './utils/cloudinaryUrl.js';
 
 // ⚡ Instant Client-Side Image Compressor (max 1200px, 85% JPEG quality)
 const compressImage = (file) => {
@@ -403,24 +404,26 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
               width: deliveryInfo?.active ? '50%' : '100%',
               flexShrink: 0,
               boxSizing: 'border-box',
+              position: 'relative',
+              overflow: 'hidden',
               background: 'linear-gradient(135deg, #ff6b6b 0%, #ff4757 100%)',
-              padding: '20px 18px',
+              padding: '18px 16px',
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
               color: 'white',
-              minHeight: '160px'
+              minHeight: '165px'
             }}
           >
-            <div style={{ flex: 1, paddingRight: '12px', textAlign: 'left', zIndex: 1 }}>
-              <span style={{ fontSize: '0.66rem', fontWeight: '900', letterSpacing: '0.6px', textTransform: 'uppercase', background: 'rgba(255,255,255,0.24)', padding: '3px 8px', borderRadius: '6px', display: 'inline-block', marginBottom: '8px' }}>
-                ⚡ AI SMART SCAN
+            <div style={{ flex: 1, maxWidth: '60%', paddingRight: '8px', textAlign: 'left', zIndex: 2, position: 'relative' }}>
+              <span style={{ fontSize: '0.66rem', fontWeight: '900', letterSpacing: '0.5px', textTransform: 'uppercase', backgroundColor: '#ffffff', color: '#ff4757', padding: '3px 9px', borderRadius: '999px', display: 'inline-flex', alignItems: 'center', gap: '4px', marginBottom: '8px', boxShadow: '0 2px 6px rgba(0,0,0,0.1)' }}>
+                ⚡ SMART SCAN
               </span>
-              <h3 style={{ margin: '0 0 6px 0', fontSize: '1.2rem', fontWeight: '900', letterSpacing: '-0.3px' }}>
-                Have a list? Upload Parchi
+              <h3 style={{ margin: '0 0 5px 0', fontSize: '1.14rem', fontWeight: '900', letterSpacing: '-0.3px', lineHeight: '1.22' }}>
+                Have a handwritten list? Upload
               </h3>
-              <p style={{ margin: '0 0 14px 0', fontSize: '0.8rem', opacity: '0.95', lineHeight: '1.4' }}>
-                Snap your handwritten list — AI reads it with smart alternatives & 1-tap cart add.
+              <p style={{ margin: '0 0 13px 0', fontSize: '0.8rem', opacity: '0.95', lineHeight: '1.35' }}>
+                Add items to your cart instantly.
               </p>
               <button
                 type="button"
@@ -430,26 +433,43 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
                   color: '#ff4757',
                   border: 'none',
                   borderRadius: '10px',
-                  padding: '10px 18px',
+                  padding: '9px 16px',
                   fontWeight: '900',
-                  fontSize: '0.9rem',
+                  fontSize: '0.88rem',
                   display: 'inline-flex',
                   alignItems: 'center',
-                  gap: '8px',
+                  gap: '7px',
                   cursor: 'pointer',
                   boxShadow: '0 4px 12px rgba(0,0,0,0.15)'
                 }}
               >
-                <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" strokeWidth="2.5" fill="none">
+                <svg viewBox="0 0 24 24" width="17" height="17" stroke="currentColor" strokeWidth="2.4" fill="none" aria-hidden="true">
                   <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
                   <circle cx="12" cy="13" r="4"></circle>
                 </svg>
                 <span>Upload Now</span>
               </button>
             </div>
-            <div style={{ fontSize: '4.2rem', lineHeight: '1', transform: 'rotate(8deg)', filter: 'drop-shadow(0 6px 14px rgba(0,0,0,0.2))', flexShrink: 0 }}>
-              🧾
-            </div>
+            <img
+              src={cdnImage('https://res.cloudinary.com/dj48tkcsw/image/upload/v1797588907/packitout/categories/Prachi.png', 480)}
+              alt="Scan handwritten grocery list"
+              loading="eager"
+              decoding="async"
+              onError={(e) => { e.currentTarget.style.display = 'none'; }}
+              style={{
+                position: 'absolute',
+                right: '-4px',
+                bottom: '-2px',
+                width: 'clamp(145px, 42%, 220px)',
+                height: 'auto',
+                maxHeight: '156px',
+                objectFit: 'contain',
+                objectPosition: 'right bottom',
+                pointerEvents: 'none',
+                filter: 'drop-shadow(0 8px 16px rgba(0, 0, 0, 0.22))',
+                zIndex: 1
+              }}
+            />
           </div>
 
           {/* SLIDE 2: HYPERLOCAL HOME DELIVERY (AI-Generated 3D Artwork) */}

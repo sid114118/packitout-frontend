@@ -250,7 +250,13 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
                 letterSpacing: '0.2px'
               }}
             >
-              <span>🛵</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="6" cy="17.5" r="2.5" />
+                <circle cx="18.5" cy="17.5" r="2.5" />
+                <rect x="3" y="9" width="5" height="4" rx="0.8" />
+                <path d="M3.5 15.5c.8-1.3 2-2 3.8-2H11v4h4.2l2.1-7.5" />
+                <path d="M14.2 6.5h2.3l2 8.5" />
+              </svg>
               <span>~{deliveryInfo.mins || 30}m</span>
             </div>
           )}
