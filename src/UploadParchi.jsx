@@ -3,6 +3,7 @@ import { useToast, useConfirm } from './ui/DialogProvider.jsx';
 import ParchiReviewModal from './ParchiReviewModal.jsx';
 import { BASE_URL } from './utils/api.js';
 import { cdnImage } from './utils/cloudinaryUrl.js';
+import { useBaskets } from './utils/useBaskets.js';
 
 // ⚡ Instant Client-Side Image Compressor (max 1200px, 85% JPEG quality)
 const compressImage = (file) => {
@@ -77,6 +78,12 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
     return null;
   });
 
+  const { baskets } = useBaskets();
+  const populatedBasketsCount = Array.isArray(baskets)
+    ? baskets.filter(b => Array.isArray(b.items) && b.items.length > 0).length
+    : 0;
+  const totalSlides = deliveryInfo?.active ? 3 : 2;
+
   const [activeSlide, setActiveSlide] = useState(0);
   const [isHovered, setIsHovered] = useState(false);
   const touchStartX = useRef(null);
@@ -92,11 +99,9 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
     const diff = touchStartX.current - e.changedTouches[0].clientX;
     if (Math.abs(diff) > 40) {
       if (diff > 0) {
-        // Swiped left -> show delivery
-        setActiveSlide(1);
+        setActiveSlide(prev => (prev + 1) % totalSlides);
       } else {
-        // Swiped right -> show parchi
-        setActiveSlide(0);
+        setActiveSlide(prev => (prev - 1 + totalSlides) % totalSlides);
       }
     }
     touchStartX.current = null;
@@ -157,14 +162,18 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
       .catch(() => {});
   }, [catalogItems]);
 
-  // 🔄 Auto Slider: Smoothly slides between Parchi & Delivery every 4.5s when delivery is on
+  // 🔄 Auto Slider: Smoothly cycles through Parchi, Baskets, and Delivery (when active)
   useEffect(() => {
-    if (!deliveryInfo?.active || isHovered) return;
+    if (activeSlide >= totalSlides) setActiveSlide(0);
+  }, [activeSlide, totalSlides]);
+
+  useEffect(() => {
+    if (isHovered || totalSlides <= 1) return;
     const timer = setInterval(() => {
-      setActiveSlide(prev => (prev === 0 ? 1 : 0));
-    }, 4500);
+      setActiveSlide(prev => (prev + 1) % totalSlides);
+    }, 5000);
     return () => clearInterval(timer);
-  }, [deliveryInfo?.active, isHovered]);
+  }, [totalSlides, isHovered]);
 
   const getTodayScanCount = () => {
     try {
@@ -386,22 +395,22 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
           position: 'relative',
           borderRadius: '20px',
           overflow: 'hidden',
-          marginBottom: deliveryInfo?.active ? '10px' : '25px',
+          marginBottom: '10px',
           boxShadow: '0 8px 24px rgba(15, 23, 42, 0.12)'
         }}
       >
         <div
           style={{
             display: 'flex',
-            width: deliveryInfo?.active ? '200%' : '100%',
-            transform: deliveryInfo?.active ? `translateX(-${activeSlide * 50}%)` : 'translateX(0)',
+            width: `${totalSlides * 100}%`,
+            transform: `translateX(-${(activeSlide * 100) / totalSlides}%)`,
             transition: 'transform 0.65s cubic-bezier(0.25, 1, 0.5, 1)'
           }}
         >
           {/* SLIDE 1: PARCHI UPLOAD */}
           <div
             style={{
-              width: deliveryInfo?.active ? '50%' : '100%',
+              width: `${100 / totalSlides}%`,
               flexShrink: 0,
               boxSizing: 'border-box',
               position: 'relative',
@@ -472,11 +481,93 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
             />
           </div>
 
-          {/* SLIDE 2: HYPERLOCAL HOME DELIVERY (AI-Generated 3D Artwork) */}
+          {/* SLIDE 2: SAVED BASKETS (3D Studio Artwork) */}
+          <div
+            style={{
+              width: `${100 / totalSlides}%`,
+              flexShrink: 0,
+              boxSizing: 'border-box',
+              position: 'relative',
+              overflow: 'hidden',
+              background: 'linear-gradient(135deg, #1e1b4b 0%, #1e3a8a 48%, #2563eb 100%)',
+              padding: '18px 16px',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              color: 'white',
+              minHeight: '165px'
+            }}
+          >
+            <img
+              src={cdnImage('https://res.cloudinary.com/dj48tkcsw/image/upload/v1797594944/packitout/categories/baskets_banner.jpg', 640)}
+              alt="Saved Grocery Baskets"
+              loading="eager"
+              decoding="async"
+              style={{
+                position: 'absolute',
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: '58%',
+                height: '100%',
+                objectFit: 'cover',
+                objectPosition: 'center right',
+                opacity: 0.95,
+                pointerEvents: 'none'
+              }}
+            />
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                background: 'linear-gradient(to right, #1e1b4b 0%, rgba(30, 27, 75, 0.94) 46%, rgba(30, 58, 138, 0.35) 72%, transparent 100%)',
+                pointerEvents: 'none'
+              }}
+            />
+            <div style={{ flex: 1, maxWidth: '64%', paddingRight: '8px', textAlign: 'left', zIndex: 2, position: 'relative' }}>
+              <span style={{ fontSize: '0.66rem', fontWeight: '900', letterSpacing: '0.5px', textTransform: 'uppercase', backgroundColor: '#ffffff', color: '#1e3a8a', padding: '3px 9px', borderRadius: '999px', display: 'inline-flex', alignItems: 'center', gap: '4px', marginBottom: '8px', boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}>
+                🛒 SAVED BASKETS
+              </span>
+              <h3 style={{ margin: '0 0 5px 0', fontSize: '1.14rem', fontWeight: '900', letterSpacing: '-0.3px', lineHeight: '1.22', textShadow: '0 2px 4px rgba(0,0,0,0.25)' }}>
+                Save Monthly Lists, Reorder Fast
+              </h3>
+              <p style={{ margin: '0 0 13px 0', fontSize: '0.8rem', opacity: '0.95', lineHeight: '1.35', textShadow: '0 1px 3px rgba(0,0,0,0.35)' }}>
+                {populatedBasketsCount > 0
+                  ? `You have ${populatedBasketsCount} saved basket${populatedBasketsCount > 1 ? 's' : ''} — reorder in 1 tap.`
+                  : '1-tap cart fill, refill reminders & WhatsApp family sharing.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => { window.location.hash = '#baskets'; }}
+                style={{
+                  backgroundColor: '#ffffff',
+                  color: '#1e3a8a',
+                  border: 'none',
+                  borderRadius: '10px',
+                  padding: '9px 16px',
+                  fontWeight: '900',
+                  fontSize: '0.88rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  cursor: 'pointer',
+                  boxShadow: '0 4px 12px rgba(0,0,0,0.2)'
+                }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M5.5 8h13l-1 12.2a1.5 1.5 0 0 1-1.5 1.3H8a1.5 1.5 0 0 1-1.5-1.3L5.5 8z" />
+                  <path d="M8.5 8V6a3.5 3.5 0 0 1 7 0v2" />
+                </svg>
+                <span>Open My Baskets</span>
+              </button>
+            </div>
+          </div>
+
+          {/* SLIDE 3: HYPERLOCAL HOME DELIVERY (AI-Generated 3D Artwork) */}
           {deliveryInfo?.active && (
             <div
               style={{
-                width: '50%',
+                width: `${100 / totalSlides}%`,
                 flexShrink: 0,
                 boxSizing: 'border-box',
                 position: 'relative',
@@ -555,41 +646,31 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
         </div>
       </div>
 
-      {/* 🔘 SLIDER DOT INDICATORS (Visible when delivery is active) */}
-      {deliveryInfo?.active && (
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '6px', marginBottom: '22px' }}>
+      {/* 🔘 SLIDER DOT INDICATORS */}
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '6px', marginBottom: '18px' }}>
+        {[
+          { label: 'Parchi slide', color: '#ff4757' },
+          { label: 'Baskets slide', color: '#2563eb' },
+          ...(deliveryInfo?.active ? [{ label: 'Delivery slide', color: '#10b981' }] : [])
+        ].map((dot, idx) => (
           <button
+            key={dot.label}
             type="button"
-            onClick={() => setActiveSlide(0)}
-            aria-label="Parchi slide"
+            onClick={() => setActiveSlide(idx)}
+            aria-label={dot.label}
             style={{
-              width: activeSlide === 0 ? '22px' : '7px',
+              width: activeSlide === idx ? '22px' : '7px',
               height: '7px',
               borderRadius: '999px',
-              backgroundColor: activeSlide === 0 ? '#ff4757' : '#cbd5e1',
+              backgroundColor: activeSlide === idx ? dot.color : '#cbd5e1',
               border: 'none',
               padding: 0,
               cursor: 'pointer',
               transition: 'all 0.25s ease'
             }}
           />
-          <button
-            type="button"
-            onClick={() => setActiveSlide(1)}
-            aria-label="Delivery slide"
-            style={{
-              width: activeSlide === 1 ? '22px' : '7px',
-              height: '7px',
-              borderRadius: '999px',
-              backgroundColor: activeSlide === 1 ? '#10b981' : '#cbd5e1',
-              border: 'none',
-              padding: 0,
-              cursor: 'pointer',
-              transition: 'all 0.25s ease'
-            }}
-          />
-        </div>
-      )}
+        ))}
+      </div>
 
       {isExtracting && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.55)', backdropFilter: 'blur(4px)', zIndex: 2147483646, display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
