@@ -481,7 +481,7 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
             />
           </div>
 
-          {/* SLIDE 2: SAVED BASKETS (3D Studio Artwork) */}
+          {/* SLIDE 2: SAVED BASKETS (Light Yellow & White Studio Photography) */}
           <div
             style={{
               width: `${100 / totalSlides}%`,
@@ -489,17 +489,17 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
               boxSizing: 'border-box',
               position: 'relative',
               overflow: 'hidden',
-              background: 'linear-gradient(135deg, #1e1b4b 0%, #1e3a8a 48%, #2563eb 100%)',
+              background: 'linear-gradient(135deg, #ffffff 0%, #fef9c3 55%, #fef08a 100%)',
               padding: '18px 16px',
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
-              color: 'white',
+              color: '#0f172a',
               minHeight: '165px'
             }}
           >
             <img
-              src={cdnImage('https://res.cloudinary.com/dj48tkcsw/image/upload/v1797594944/packitout/categories/baskets_banner.jpg', 640)}
+              src={cdnImage('https://res.cloudinary.com/dj48tkcsw/image/upload/v1797597750/packitout/categories/baskets_banner.jpg', 640)}
               alt="Saved Grocery Baskets"
               loading="eager"
               decoding="async"
@@ -508,11 +508,10 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
                 right: 0,
                 top: 0,
                 bottom: 0,
-                width: '58%',
+                width: '62%',
                 height: '100%',
                 objectFit: 'cover',
                 objectPosition: 'center right',
-                opacity: 0.95,
                 pointerEvents: 'none'
               }}
             />
@@ -520,18 +519,18 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
               style={{
                 position: 'absolute',
                 inset: 0,
-                background: 'linear-gradient(to right, #1e1b4b 0%, rgba(30, 27, 75, 0.94) 46%, rgba(30, 58, 138, 0.35) 72%, transparent 100%)',
+                background: 'linear-gradient(to right, #ffffff 0%, rgba(254, 249, 195, 0.96) 44%, rgba(254, 249, 195, 0.4) 68%, transparent 100%)',
                 pointerEvents: 'none'
               }}
             />
             <div style={{ flex: 1, maxWidth: '64%', paddingRight: '8px', textAlign: 'left', zIndex: 2, position: 'relative' }}>
-              <span style={{ fontSize: '0.66rem', fontWeight: '900', letterSpacing: '0.5px', textTransform: 'uppercase', backgroundColor: '#ffffff', color: '#1e3a8a', padding: '3px 9px', borderRadius: '999px', display: 'inline-flex', alignItems: 'center', gap: '4px', marginBottom: '8px', boxShadow: '0 2px 6px rgba(0,0,0,0.15)' }}>
+              <span style={{ fontSize: '0.66rem', fontWeight: '900', letterSpacing: '0.5px', textTransform: 'uppercase', backgroundColor: '#ffffff', color: '#b45309', border: '1px solid #fde68a', padding: '3px 9px', borderRadius: '999px', display: 'inline-flex', alignItems: 'center', gap: '4px', marginBottom: '8px', boxShadow: '0 2px 6px rgba(180, 83, 9, 0.1)' }}>
                 🛒 SAVED BASKETS
               </span>
-              <h3 style={{ margin: '0 0 5px 0', fontSize: '1.14rem', fontWeight: '900', letterSpacing: '-0.3px', lineHeight: '1.22', textShadow: '0 2px 4px rgba(0,0,0,0.25)' }}>
+              <h3 style={{ margin: '0 0 5px 0', fontSize: '1.14rem', fontWeight: '900', letterSpacing: '-0.3px', lineHeight: '1.22', color: '#0f172a' }}>
                 Save Monthly Lists, Reorder Fast
               </h3>
-              <p style={{ margin: '0 0 13px 0', fontSize: '0.8rem', opacity: '0.95', lineHeight: '1.35', textShadow: '0 1px 3px rgba(0,0,0,0.35)' }}>
+              <p style={{ margin: '0 0 13px 0', fontSize: '0.8rem', color: '#475569', lineHeight: '1.35', fontWeight: '500' }}>
                 {populatedBasketsCount > 0
                   ? `You have ${populatedBasketsCount} saved basket${populatedBasketsCount > 1 ? 's' : ''} — reorder in 1 tap.`
                   : '1-tap cart fill, refill reminders & WhatsApp family sharing.'}
@@ -540,18 +539,18 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
                 type="button"
                 onClick={() => { window.location.hash = '#baskets'; }}
                 style={{
-                  backgroundColor: '#ffffff',
-                  color: '#1e3a8a',
+                  backgroundColor: '#0f172a',
+                  color: '#ffffff',
                   border: 'none',
                   borderRadius: '10px',
                   padding: '9px 16px',
-                  fontWeight: '900',
+                  fontWeight: '800',
                   fontSize: '0.88rem',
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
                   cursor: 'pointer',
-                  boxShadow: '0 4px 12px rgba(0,0,0,0.2)'
+                  boxShadow: '0 4px 12px rgba(15, 23, 42, 0.18)'
                 }}
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -650,7 +649,7 @@ export default function UploadParchi({ onAddToCart, shopItems = [] }) {
       <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '6px', marginBottom: '18px' }}>
         {[
           { label: 'Parchi slide', color: '#ff4757' },
-          { label: 'Baskets slide', color: '#2563eb' },
+          { label: 'Baskets slide', color: '#f59e0b' },
           ...(deliveryInfo?.active ? [{ label: 'Delivery slide', color: '#10b981' }] : [])
         ].map((dot, idx) => (
           <button
