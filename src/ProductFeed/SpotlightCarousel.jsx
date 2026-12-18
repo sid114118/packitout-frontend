@@ -167,7 +167,9 @@ const SPOTLIGHT_DEFS = [
  */
 export default function SpotlightCarousel({ items = [], onSelectCollection }) {
   const trackRef = useRef(null);
-  const [activeIndex, setActiveIndex] = useState(0);
+  const activeIndexRef = useRef(0);
+  const isAutoScrollingRef = useRef(false);
+  const autoScrollClearRef = useRef(null);
   const [isPaused, setIsPaused] = useState(false);
   const resumeTimerRef = useRef(null);
 
@@ -188,33 +190,38 @@ export default function SpotlightCarousel({ items = [], onSelectCollection }) {
 
   const scheduleResume = () => {
     if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
-    resumeTimerRef.current = setTimeout(() => setIsPaused(false), 3500);
+    resumeTimerRef.current = setTimeout(() => setIsPaused(false), 2000);
   };
 
   useEffect(() => {
     return () => {
       if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+      if (autoScrollClearRef.current) clearTimeout(autoScrollClearRef.current);
     };
   }, []);
 
   useEffect(() => {
     if (collections.length <= 1 || isPaused) return;
     const timer = setInterval(() => {
-      setActiveIndex((prev) => {
-        const next = (prev + 1) % collections.length;
-        const track = trackRef.current;
-        const cardEl = track?.children?.[next];
-        if (track && cardEl) {
-          const targetLeft = cardEl.offsetLeft - (track.clientWidth - cardEl.clientWidth) / 2;
-          track.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
-        }
-        return next;
-      });
-    }, 4500);
+      const next = (activeIndexRef.current + 1) % collections.length;
+      activeIndexRef.current = next;
+      const track = trackRef.current;
+      const cardEl = track?.children?.[next];
+      if (track && cardEl) {
+        isAutoScrollingRef.current = true;
+        if (autoScrollClearRef.current) clearTimeout(autoScrollClearRef.current);
+        autoScrollClearRef.current = setTimeout(() => {
+          isAutoScrollingRef.current = false;
+        }, 650);
+        const targetLeft = cardEl.offsetLeft - (track.clientWidth - cardEl.clientWidth) / 2;
+        track.scrollTo({ left: Math.max(0, targetLeft), behavior: 'smooth' });
+      }
+    }, 1500);
     return () => clearInterval(timer);
   }, [collections.length, isPaused]);
 
   const handleTrackScroll = () => {
+    if (isAutoScrollingRef.current) return;
     const track = trackRef.current;
     if (!track || !track.children.length) return;
     const center = track.scrollLeft + track.clientWidth / 2;
@@ -228,7 +235,7 @@ export default function SpotlightCarousel({ items = [], onSelectCollection }) {
         closestIdx = idx;
       }
     });
-    if (closestIdx !== activeIndex) setActiveIndex(closestIdx);
+    activeIndexRef.current = closestIdx;
   };
 
   if (collections.length === 0) return null;
