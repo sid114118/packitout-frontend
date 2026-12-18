@@ -1,17 +1,18 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import UploadParchi from './UploadParchi.jsx';
-import { cdnImage } from './utils/cloudinaryUrl.js';
+import { cdnImage, handleImageError } from './utils/cloudinaryUrl.js';
 
 const TOP_PICKS = [
-  { icon: '🥛', label: 'Dairy & Eggs',    name: 'Dairy, Bread & Eggs' },
-  { icon: '🌾', label: 'Atta & Rice',     name: 'Atta & Rice' },
-  { icon: '🥨', label: 'Chips & Namkeen', name: 'Chips & Namkeen' },
-  { icon: '🥤', label: 'Drinks',          name: 'Drinks & Juices' },
-  { icon: '🧼', label: 'Bath & Body',     name: 'Bath & Body' },
-  { icon: '💊', label: 'Health & Pharma', name: 'Health & Pharma' },
+  { label: 'Dairy',       name: 'Dairy, Bread & Eggs', image: 'https://res.cloudinary.com/dj48tkcsw/image/upload/v1797588887/packitout/categories/Dairy.png' },
+  { label: 'Staples',     name: 'Atta & Rice',         image: 'https://res.cloudinary.com/dj48tkcsw/image/upload/v1797588936/packitout/categories/Staples.png' },
+  { label: 'Snacks',      name: 'Chips & Namkeen',     image: 'https://res.cloudinary.com/dj48tkcsw/image/upload/v1797588921/packitout/categories/Snacks.png' },
+  { label: 'Drinks',      name: 'Drinks & Juices',     image: 'https://res.cloudinary.com/dj48tkcsw/image/upload/v1797588891/packitout/categories/Drinks.png' },
+  { label: 'Bath & Body', name: 'Bath & Body',         image: 'https://res.cloudinary.com/dj48tkcsw/image/upload/v1797588884/packitout/categories/Bath_Body.png' },
+  { label: 'Pharma',      name: 'Health & Pharma',     image: 'https://res.cloudinary.com/dj48tkcsw/image/upload/v1797588899/packitout/categories/health_pharma.png' },
 ];
 
 export default function Categories({ onCategorySelect, searchQuery = "", onAddToCart, shopItems = [], children }) {
+  const categoriesGridRef = useRef(null);
 
   const menuData = [
     {
@@ -66,82 +67,155 @@ export default function Categories({ onCategorySelect, searchQuery = "", onAddTo
   return (
     // 🚀 FIX 1: Removed the 20px bottom padding here so it pulls the Feed closer
     <div style={{ backgroundColor: '#fafafa', paddingBottom: '0px', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
-      
-      <div style={{ padding: '10px 15px' }}>
-        
-        <div style={{ marginBottom: '25px' }}>
+
+      {/* 🌟 QUICK CATEGORY STRIP (Directly below green Search Bar) */}
+      {!searchQuery && (
+        <div style={{ backgroundColor: '#ffffff', borderBottom: '1px solid #f1f5f9' }}>
+          <div
+            className="hide-scroll"
+            style={{
+              display: 'flex',
+              alignItems: 'flex-start',
+              gap: '14px',
+              overflowX: 'auto',
+              padding: '12px 15px 0',
+              scrollbarWidth: 'none'
+            }}
+          >
+            {/* Active "All" tab */}
+            <button
+              type="button"
+              onClick={() => categoriesGridRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              className="pio-press"
+              style={{
+                position: 'relative',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                background: 'none',
+                border: 'none',
+                padding: '0 2px 10px',
+                cursor: 'pointer',
+                flexShrink: 0,
+                minWidth: '54px',
+                fontFamily: 'inherit'
+              }}
+            >
+              <div style={{
+                width: '48px',
+                height: '48px',
+                borderRadius: '14px',
+                backgroundColor: '#f1f5f9',
+                border: '1px solid #e2e8f0',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center'
+              }}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#0f172a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="7" rx="1.8" />
+                  <rect x="14" y="3" width="7" height="7" rx="1.8" />
+                  <rect x="3" y="14" width="7" height="7" rx="1.8" />
+                  <rect x="14" y="14" width="7" height="7" rx="1.8" />
+                </svg>
+              </div>
+              <span style={{
+                marginTop: '6px',
+                fontSize: '0.74rem',
+                fontWeight: 800,
+                color: '#0f172a',
+                whiteSpace: 'nowrap'
+              }}>
+                All
+              </span>
+              <span style={{
+                position: 'absolute',
+                bottom: 0,
+                left: '4px',
+                right: '4px',
+                height: '3px',
+                borderRadius: '3px 3px 0 0',
+                backgroundColor: '#0f172a'
+              }} />
+            </button>
+
+            {/* Category quick-access tabs */}
+            {TOP_PICKS.map(pick => (
+              <button
+                key={pick.name}
+                type="button"
+                onClick={() => onCategorySelect && onCategorySelect(pick.name)}
+                className="pio-press"
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  background: 'none',
+                  border: 'none',
+                  padding: '0 2px 10px',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                  minWidth: '56px',
+                  fontFamily: 'inherit'
+                }}
+              >
+                <div style={{
+                  width: '48px',
+                  height: '48px',
+                  borderRadius: '14px',
+                  backgroundColor: '#f8fafc',
+                  border: '1px solid #f1f5f9',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: '4px',
+                  overflow: 'hidden'
+                }}>
+                  <img
+                    src={cdnImage(pick.image, 160)}
+                    alt={pick.label}
+                    width="40"
+                    height="40"
+                    loading="eager"
+                    decoding="async"
+                    onError={handleImageError}
+                    style={{
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'contain',
+                      mixBlendMode: 'multiply'
+                    }}
+                  />
+                </div>
+                <span style={{
+                  marginTop: '6px',
+                  fontSize: '0.74rem',
+                  fontWeight: 600,
+                  color: '#334155',
+                  whiteSpace: 'nowrap'
+                }}>
+                  {pick.label}
+                </span>
+              </button>
+            ))}
+          </div>
+          <style>{`.hide-scroll::-webkit-scrollbar { display: none; }`}</style>
+        </div>
+      )}
+
+      <div style={{ padding: '14px 15px 10px' }}>
+
+        <div style={{ marginBottom: '6px' }}>
           <UploadParchi onAddToCart={onAddToCart} shopItems={shopItems} />
         </div>
 
-        {/* 🔥 QUICK ACCESS — TOP CATEGORY PILLS */}
-        {!searchQuery && (
-          <div style={{ marginBottom: '24px' }}>
-            <h3 style={{
-              margin: '0 0 10px 4px',
-              fontSize: '0.95rem',
-              fontWeight: 800,
-              color: '#0f172a',
-              letterSpacing: '-0.2px',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px'
-            }}>
-              <span aria-hidden="true">🔥</span> Top Picks
-            </h3>
-            <div
-              className="hide-scroll"
-              style={{
-                display: 'flex',
-                gap: '10px',
-                overflowX: 'auto',
-                paddingBottom: '4px',
-                marginInline: '-15px',
-                paddingInline: '15px',
-                scrollbarWidth: 'none'
-              }}
-            >
-              {TOP_PICKS.map(pick => (
-                <button
-                  key={pick.name}
-                  onClick={() => onCategorySelect && onCategorySelect(pick.name)}
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '6px',
-                    padding: '7px 13px',
-                    borderRadius: '999px',
-                    border: '1px solid #e2e8f0',
-                    background: 'white',
-                    color: '#0f172a',
-                    fontSize: '0.78rem',
-                    fontWeight: 700,
-                    cursor: 'pointer',
-                    whiteSpace: 'nowrap',
-                    flexShrink: 0,
-                    boxShadow: '0 1px 2px rgba(0,0,0,0.03)',
-                    fontFamily: 'inherit',
-                    transition: 'transform 0.1s ease, background 0.15s ease'
-                  }}
-                  onMouseDown={e => e.currentTarget.style.transform = 'scale(0.96)'}
-                  onMouseUp={e => e.currentTarget.style.transform = 'scale(1)'}
-                  onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
-                >
-                  <span aria-hidden="true" style={{ fontSize: '0.95rem' }}>{pick.icon}</span>
-                  <span>{pick.label}</span>
-                </button>
-              ))}
-            </div>
-            <style>{`.hide-scroll::-webkit-scrollbar { display: none; }`}</style>
-          </div>
-        )}
-
-        {/* 🌟 SLOT: BETWEEN TOP PICKS AND DAILY FRESH & STAPLES */}
+        {/* 🌟 SLOT: BETWEEN UPLOAD PARCHI AND DAILY FRESH & STAPLES */}
         {children && (
-          <div style={{ marginBottom: '24px' }}>
+          <div style={{ marginBottom: '20px' }}>
             {children}
           </div>
         )}
 
+        <div ref={categoriesGridRef}>
         {filteredMenuData.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '60px 20px', color: '#94a3b8' }}>
             <div style={{ fontSize: '3rem', marginBottom: '10px' }}>🔍</div>
@@ -223,6 +297,7 @@ export default function Categories({ onCategorySelect, searchQuery = "", onAddTo
             </div>
           ))
         )}
+        </div>
       </div>
     </div>
   );
