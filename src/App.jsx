@@ -798,23 +798,30 @@ export default function App() {
 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', backgroundColor: '#f3f4f6', paddingBottom: cart.length > 0 ? 'calc(150px + env(safe-area-inset-bottom, 0px))' : 'calc(76px + env(safe-area-inset-bottom, 0px))' }}>
-        <div style={{ position: 'sticky', top: isHeaderVisible ? '0px' : '-65px', zIndex: 1001, transition: 'top 0.3s ease-in-out' }}>
-          <Header user={loggedInUser} onUserUpdate={handleUserUpdate} />
-          <div style={{ padding: '10px 15px', backgroundColor: '#f3f4f6' }}>
+        <div style={{
+          position: 'sticky',
+          top: isHeaderVisible ? '0px' : '-60px',
+          zIndex: 1001,
+          transition: 'top 0.3s ease-in-out',
+          background: 'linear-gradient(180deg, #15803d 0%, #16a34a 100%)',
+          boxShadow: '0 4px 14px rgba(21, 128, 61, 0.16)'
+        }}>
+          <Header user={loggedInUser} onUserUpdate={handleUserUpdate} embedded />
+          <div style={{ padding: '6px 15px 14px' }}>
             <div
               onClick={() => { setAutoStartVoiceSearch(false); setIsSearchOpen(true); }}
               role="button"
               tabIndex={0}
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { setAutoStartVoiceSearch(false); setIsSearchOpen(true); } }}
               className="pio-press"
-              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#ffffff', borderRadius: '14px', padding: '9px 12px', border: '1px solid #e2e8f0', boxShadow: '0 1px 2px rgba(15,23,42,0.04)', cursor: 'pointer' }}
+              style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#ffffff', borderRadius: '14px', padding: '6px 6px 6px 14px', boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)', cursor: 'pointer' }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flex: 1, overflow: 'hidden' }}>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#64748b" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
                   <circle cx="11" cy="11" r="7" />
                   <line x1="21" y1="21" x2="16.65" y2="16.65" />
                 </svg>
-                <span style={{ color: '#94a3b8', fontSize: '0.92rem', fontWeight: 500, whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>Search for atta, milk, soap…</span>
+                <span style={{ color: '#64748b', fontSize: '0.92rem', fontWeight: 500, whiteSpace: 'nowrap', textOverflow: 'ellipsis', overflow: 'hidden' }}>Search for atta, milk, soap…</span>
               </div>
               <button
                 type="button"
@@ -827,19 +834,19 @@ export default function App() {
                 aria-label="Voice search"
                 title="Search by voice"
                 style={{
-                  background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)',
-                  border: '1px solid #bbf7d0',
+                  background: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)',
+                  border: 'none',
                   borderRadius: '10px',
-                  padding: '6px 10px',
-                  color: '#16a34a',
+                  padding: '8px 13px',
+                  color: '#ffffff',
                   display: 'flex',
                   alignItems: 'center',
-                  gap: '5px',
+                  gap: '6px',
                   cursor: 'pointer',
-                  fontSize: '0.78rem',
-                  fontWeight: 700,
+                  fontSize: '0.82rem',
+                  fontWeight: 800,
                   flexShrink: 0,
-                  boxShadow: '0 2px 6px rgba(22, 163, 74, 0.12)'
+                  boxShadow: '0 2px 6px rgba(22, 163, 74, 0.25)'
                 }}
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -847,7 +854,7 @@ export default function App() {
                   <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
                   <line x1="12" x2="12" y1="19" y2="22" />
                 </svg>
-                <span>Bolie 🎙️</span>
+                <span>Bolie</span>
               </button>
             </div>
           </div>

@@ -3,7 +3,7 @@ import { useToast } from './ui/DialogProvider.jsx';
 import { userFetch, BASE_URL } from './utils/api.js';
 import { triggerShopWelcome } from './utils/shopWelcome.js';
 
-export default function Header({ user, onUserUpdate }) {
+export default function Header({ user, onUserUpdate, embedded = false }) {
   const toast = useToast();
   const [isChanging, setIsChanging] = useState(false);
   const [pincode, setPincode] = useState("");
@@ -178,9 +178,16 @@ export default function Header({ user, onUserUpdate }) {
 
   // Removed position: 'sticky' and top: 0 so App.jsx can control the animation!
   return (
-    <header style={{ backgroundColor: '#ffffff', position: 'relative', zIndex: 1000, borderBottom: isChanging ? 'none' : '1px solid #f3f4f6' }}>
+    <header
+      style={{
+        background: embedded ? 'transparent' : 'linear-gradient(180deg, #15803d 0%, #16a34a 100%)',
+        position: 'relative',
+        zIndex: 1000,
+        boxShadow: embedded || isChanging ? 'none' : '0 4px 14px rgba(21, 128, 61, 0.16)'
+      }}
+    >
       
-      <div style={{ padding: '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
+      <div style={{ padding: embedded ? '12px 16px 8px' : '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
 
         {/* LEFT: Stacked Location Button with Open Status & CHANGE text */}
         <div
@@ -191,8 +198,8 @@ export default function Header({ user, onUserUpdate }) {
           className="pio-press"
           style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', flex: 1, minWidth: 0 }}
         >
-          <div style={{ width: '38px', height: '38px', borderRadius: '12px', background: '#f0fdf4', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <div style={{ width: '38px', height: '38px', borderRadius: '12px', backgroundColor: 'rgba(255, 255, 255, 0.16)', border: '1px solid rgba(255, 255, 255, 0.22)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
               <circle cx="12" cy="10" r="3" />
             </svg>
@@ -201,11 +208,11 @@ export default function Header({ user, onUserUpdate }) {
 
             {/* Top row: Shopping From + OPEN Badge */}
             <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <span style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+              <span style={{ fontSize: '0.68rem', color: 'rgba(255, 255, 255, 0.88)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.4px' }}>
                 {topText}
               </span>
               {activeShopName && (
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.6rem', padding: '2px 6px', borderRadius: '999px', backgroundColor: isShopOpen ? '#dcfce7' : '#fee2e2', color: isShopOpen ? '#15803d' : '#b91c1c', fontWeight: 800, letterSpacing: '0.3px' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.6rem', padding: '2px 7px', borderRadius: '999px', backgroundColor: '#ffffff', color: isShopOpen ? '#15803d' : '#b91c1c', fontWeight: 800, letterSpacing: '0.3px', boxShadow: '0 1px 2px rgba(0, 0, 0, 0.08)' }}>
                   <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: isShopOpen ? '#16a34a' : '#dc2626' }} />
                   {isShopOpen ? 'OPEN' : 'CLOSED'}
                 </span>
@@ -213,11 +220,11 @@ export default function Header({ user, onUserUpdate }) {
             </div>
 
             {/* Bottom row: Shop Name + chevron */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#0f172a', fontWeight: 800, fontSize: '1rem', marginTop: '2px', minWidth: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#ffffff', fontWeight: 800, fontSize: '1rem', marginTop: '2px', minWidth: 0 }}>
               <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0, letterSpacing: '-0.2px' }}>
                 {bottomText}
               </span>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, transform: isChanging ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s ease' }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, transform: isChanging ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s ease' }}>
                 <polyline points="6 9 12 15 18 9" />
               </svg>
             </div>
@@ -235,12 +242,11 @@ export default function Header({ user, onUserUpdate }) {
                 gap: '4px',
                 padding: '6px 10px',
                 borderRadius: '999px',
-                backgroundColor: '#f0fdf4',
+                backgroundColor: '#ffffff',
                 color: '#15803d',
-                border: '1px solid #bbf7d0',
                 fontSize: '0.72rem',
                 fontWeight: 800,
-                boxShadow: '0 1px 3px rgba(22, 163, 74, 0.12)',
+                boxShadow: '0 2px 6px rgba(0, 0, 0, 0.1)',
                 letterSpacing: '0.2px'
               }}
             >
@@ -253,9 +259,9 @@ export default function Header({ user, onUserUpdate }) {
             onClick={() => window.location.hash = "#account"}
             aria-label="My profile"
             className="pio-press"
-            style={{ width: '40px', height: '40px', backgroundColor: '#f4f6f8', borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center', cursor: 'pointer', border: '1px solid #e2e8f0', flexShrink: 0, padding: 0 }}
+            style={{ width: '40px', height: '40px', backgroundColor: 'rgba(255, 255, 255, 0.16)', borderRadius: '50%', display: 'flex', justifyContent: 'center', alignItems: 'center', cursor: 'pointer', border: '1px solid rgba(255, 255, 255, 0.24)', flexShrink: 0, padding: 0 }}
           >
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#475569" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <circle cx="12" cy="7.5" r="3.75" />
               <path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" />
             </svg>
