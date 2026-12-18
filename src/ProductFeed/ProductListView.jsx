@@ -15,7 +15,8 @@ export default function ProductListView({
   cart = [],
   onRemoveFromCart,
   onViewCart,
-  onSearchClick
+  onSearchClick,
+  preserveOrder = false
 }) {
   const BOTTOM_NAV_HEIGHT = '75px';
   const { config: rankingConfig } = useRankingConfig();
@@ -214,11 +215,11 @@ export default function ProductListView({
         return db - da;
       });
     } else {
-      list = applyBrandPriority(list, rankingConfig);
+      list = preserveOrder ? list : applyBrandPriority(list, rankingConfig);
     }
 
     return list;
-  }, [filteredItems, activeBrand, showBrandBar, inStockOnly, selectedPriceRange, sortBy, rankingConfig]);
+  }, [filteredItems, activeBrand, showBrandBar, inStockOnly, selectedPriceRange, sortBy, rankingConfig, preserveOrder]);
 
   const hasActiveFilters = Boolean(
     (showBrandBar && activeBrand !== "All Brands") ||
