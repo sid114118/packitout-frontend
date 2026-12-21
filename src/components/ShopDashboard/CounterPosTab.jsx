@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { shopFetch } from '../../utils/api.js';
 import { cdnImage } from '../../utils/cloudinaryUrl.js';
 import { useToast } from '../../ui/DialogProvider.jsx';
+import { useCoinConfig, calcCoinRedemption, calcPosEarnPreview } from '../../ui/CoinConfigProvider.jsx';
 import {
   buildPosCounterBillWhatsApp,
   openWhatsAppChat,
@@ -48,6 +49,7 @@ export default function CounterPosTab({
   onKhataChanged = null,
 }) {
   const toast = useToast();
+  const { config: coinConfig } = useCoinConfig();
   const posEnabled = Boolean(shopData?.canUseCounterPos);
 
   // --- LIVE BILL STATE ---
@@ -461,18 +463,16 @@ export default function CounterPosTab({
     let coinsToUse = 0;
     const availableCoins = Number(customerLookup?.user?.coins || 0);
     if (redeemCoins && availableCoins > 0) {
-      const maxDiscountAllowed = afterManual * 0.10;
-      const maxCoinsConsumable = Math.floor(maxDiscountAllowed * 10);
-      coinsToUse = Math.min(availableCoins, maxCoinsConsumable);
-      coinDiscount = coinsToUse / 10;
+      const redeemed = calcCoinRedemption(afterManual, availableCoins, coinConfig, shopData);
+      coinsToUse = redeemed.coinsToUse;
+      coinDiscount = redeemed.discount;
     }
 
     const finalTotal = Math.max(0, Math.round((afterManual - coinDiscount) * 100) / 100);
     const totalSavings = Math.max(0, Math.round((mrpTotal - finalTotal) * 100) / 100);
-    const baseEarned = finalTotal >= 20 ? Math.max(2, Math.floor(finalTotal / 20)) : 1;
     const isNewWalkin = customerPhone.replace(/\D/g, '').length === 10 && customerLookup && !customerLookup.found;
     const estimatedCoinsEarned = customerPhone.replace(/\D/g, '').length === 10
-      ? baseEarned + (isNewWalkin ? 10 : 0)
+      ? calcPosEarnPreview(finalTotal, isNewWalkin, coinConfig, shopData)
       : 0;
 
     return {
@@ -487,7 +487,7 @@ export default function CounterPosTab({
       estimatedCoinsEarned,
       isNewWalkin,
     };
-  }, [billItems, discountAmount, redeemCoins, customerLookup, customerPhone]);
+  }, [billItems, discountAmount, redeemCoins, customerLookup, customerPhone, coinConfig, shopData]);
 
   // Cash change due calculation
   const cashCalculation = useMemo(() => {
@@ -667,7 +667,7 @@ export default function CounterPosTab({
         paymentMethod,
         customerPhone: isValidPhone ? cleanPhone : '',
         customerName: customerName.trim(),
-        redeemCoins,
+        redeemCoins: Boolean(redeemCoins && coinConfig.enabled && shopData?.coinsRedeemEnabled !== false),
         ...(paymentMethod === 'KHATA'
           ? {
             paidNowAmount: khataSplitEnabled ? khataPreview.paidNowNum : 0,
@@ -1724,7 +1724,7 @@ export default function CounterPosTab({
                         <span style={{ color: '#065f46', fontWeight: 800 }}>
                           ⭐ Returning Customer: <strong>{customerLookup.user.name}</strong> • {customerLookup.pastOrdersCount} visits • 🪙 {customerLookup.user.coins} Coins
                         </span>
-                        {customerLookup.user.coins >= 10 && (
+                        {coinConfig.enabled && shopData?.coinsRedeemEnabled !== false && customerLookup.user.coins >= (coinConfig.coinsPerRupee || 10) && (
                           <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontWeight: 900, color: '#047857', background: '#fff', padding: '2px 6px', borderRadius: '6px', border: '1px solid #10b981' }}>
                             <input
                               type="checkbox"
@@ -1737,7 +1737,7 @@ export default function CounterPosTab({
                       </div>
                     ) : (
                       <div style={{ color: '#92400e', fontWeight: 800 }}>
-                        🚀 <strong>First-Time Walk-in!</strong> Saving will auto-create their Online Account, set <strong>{shopData.name}</strong> as primary & gift <strong>+{totals.estimatedCoinsEarned} Coins</strong>!
+                        🚀 <strong>First-Time Walk-in!</strong> Saving will auto-create their Online Account & set <strong>{shopData.name}</strong> as primary{totals.estimatedCoinsEarned > 0 ? <> & gift <strong>+{totals.estimatedCoinsEarned} Coins</strong></> : ''}!
                       </div>
                     )}
                   </div>

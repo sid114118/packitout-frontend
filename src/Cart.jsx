@@ -8,12 +8,14 @@ import { trackEvent } from './utils/analyticsEngine.js';
 import { userFetch } from './utils/api.js';
 import { detectCurrentPosition, reverseGeocode } from './utils/geolocation.js';
 import LocationMapPicker from './components/ui/LocationMapPicker.jsx';
+import { useCoinConfig, calcCoinRedemption, calcOnlineEarnPreview } from './ui/CoinConfigProvider.jsx';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
 
 // 🚀 FIX: The "export default" is right here so App.jsx can read it!
 export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onCheckoutSuccess }) {
   useScrollToTop();
+  const { config: coinConfig } = useCoinConfig();
 
   const [targetShop, setTargetShop] = useState(null);
   const [loadingShops, setLoadingShops] = useState(true);
@@ -207,19 +209,18 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
 
   const totalProductDiscount = totalMRP - itemTotal;
 
-  // Coin math mirrors backend computeTrustedTotal() exactly: floor coins at the
-  // 10% cap *before* converting to rupees so what we show as "discount" matches
-  // what the server stores down to the paisa. Previously we computed the cap in
-  // rupees and rounded only at display, which made the customer pay a few paisa
-  // more than the visible total on every order.
+  // Coin math mirrors backend computeCoinRedemption() & shop.coinsRedeemEnabled.
   const userCoins = Math.max(0, Math.floor(Number(user?.coins) || 0));
-  const maxDiscountAllowed = itemTotal * 0.10;                     // rupees
-  const maxCoinsConsumable = Math.floor(maxDiscountAllowed * 10);  // coins
-  const coinsUsed = useCoins ? Math.min(userCoins, maxCoinsConsumable) : 0;
-  const discount = coinsUsed / 10;                                  // exact rupees
-  const maxUsableDiscount = maxCoinsConsumable / 10;                // for display
+  const shopRedeemEnabled = targetShop?.coinsRedeemEnabled !== false;
+  const shopEarnEnabled = targetShop?.coinsEarnEnabled !== false;
+  const coinPreview = calcCoinRedemption(itemTotal, userCoins, coinConfig, targetShop);
+  const canApplyCoins = coinPreview.canRedeem && coinPreview.meetsMin && coinPreview.coinsToUse > 0;
+  const coinsUsed = (useCoins && canApplyCoins) ? coinPreview.coinsToUse : 0;
+  const discount = (useCoins && canApplyCoins) ? coinPreview.discount : 0;
+  const maxUsableDiscount = coinPreview.maxUsableDiscount;
 
   const finalBill = Number((itemTotal - discount).toFixed(2));
+  const estimatedCoinsEarned = calcOnlineEarnPreview(finalBill, coinConfig, targetShop);
   const shopSupportsDelivery = Boolean(targetShop?.deliveryEnabledByAdmin && targetShop?.deliveryActive);
   const deliveryFee = (shopSupportsDelivery && fulfillmentType === 'DELIVERY') ? Number(targetShop?.deliveryFee || 0) : 0;
   const deliveryMinOrder = Number(targetShop?.deliveryMinOrder || 0);
@@ -734,27 +735,36 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
         </div>
 
         {/* 🪙 COIN DISCOUNT TOGGLE */}
-        {user?.coins > 0 && (
-          <div style={{ backgroundColor: '#fff', padding: '16px', borderRadius: '20px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid #fef08a', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
-            <div>
-              <strong style={{ color: '#854d0e', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.95rem', fontWeight: '800' }}>🪙 Zeepzy Coins</strong>
-              <div style={{ fontSize: '0.75rem', color: '#ca8a04', marginTop: '4px', fontWeight: '700' }}>
-                Balance: {Math.round(user.coins)} • Max usable: ₹{maxUsableDiscount.toFixed(2)}
+        {userCoins > 0 && coinConfig.enabled && (
+          shopRedeemEnabled ? (
+            <div style={{ backgroundColor: '#fff', padding: '16px', borderRadius: '20px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', border: '1px solid #fef08a', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
+              <div>
+                <strong style={{ color: '#854d0e', display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.95rem', fontWeight: '800' }}>🪙 Zeepzy Coins</strong>
+                <div style={{ fontSize: '0.75rem', color: '#ca8a04', marginTop: '4px', fontWeight: '700' }}>
+                  {coinPreview.meetsMin
+                    ? `Balance: ${userCoins} • Max usable: ₹${maxUsableDiscount.toFixed(2)}`
+                    : `Balance: ${userCoins} • Min order ₹${coinConfig.minOrderToRedeem} to use coins`}
+                </div>
+                <div style={{ fontSize: '0.68rem', color: '#a16207', marginTop: '4px', fontWeight: '600' }}>
+                  {coinConfig.coinsPerRupee} coins = ₹1 • Up to {coinConfig.maxDiscountPercent}% off this order
+                </div>
               </div>
-              <div style={{ fontSize: '0.68rem', color: '#a16207', marginTop: '4px', fontWeight: '600' }}>
-                10 coins = ₹1 • Up to 10% off this order
-              </div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: coinPreview.meetsMin && coinPreview.coinsToUse > 0 ? 'pointer' : 'not-allowed', opacity: coinPreview.meetsMin && coinPreview.coinsToUse > 0 ? 1 : 0.5 }}>
+                <span style={{ fontWeight: '800', color: '#a16207', fontSize: '0.9rem' }}>Apply</span>
+                <input
+                  type="checkbox"
+                  disabled={!coinPreview.meetsMin || coinPreview.coinsToUse <= 0}
+                  checked={useCoins && canApplyCoins}
+                  onChange={(e) => setUseCoins(e.target.checked)}
+                  style={{ width: '22px', height: '22px', accentColor: '#eab308', cursor: coinPreview.meetsMin && coinPreview.coinsToUse > 0 ? 'pointer' : 'not-allowed' }}
+                />
+              </label>
             </div>
-            <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
-              <span style={{ fontWeight: '800', color: '#a16207', fontSize: '0.9rem' }}>Apply</span>
-              <input
-                type="checkbox"
-                checked={useCoins}
-                onChange={(e) => setUseCoins(e.target.checked)}
-                style={{ width: '22px', height: '22px', accentColor: '#eab308', cursor: 'pointer' }}
-              />
-            </label>
-          </div>
+          ) : (
+            <div style={{ backgroundColor: '#f8fafc', padding: '12px 16px', borderRadius: '16px', marginBottom: '20px', border: '1px solid #e2e8f0', fontSize: '0.78rem', color: '#64748b', fontWeight: 600 }}>
+              🪙 Coin discounts are currently disabled for this store (Balance: {userCoins} Coins).
+            </div>
+          )
         )}
 
         {/* 💵 FINAL BILL BREAKDOWN */}
@@ -796,6 +806,11 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
           {totalSavings > 0 && (
             <div style={{ marginTop: '20px', backgroundColor: '#f0fdf4', color: '#166534', padding: '12px', borderRadius: '12px', textAlign: 'center', fontSize: '0.85rem', fontWeight: '800', border: '1px solid #bbf7d0' }}>
               🎉 You are saving ₹{totalSavings.toFixed(2)} on this order!
+            </div>
+          )}
+          {coinConfig.enabled && shopEarnEnabled && estimatedCoinsEarned > 0 && (
+            <div style={{ marginTop: '10px', backgroundColor: '#fffbeb', color: '#92400e', padding: '10px 12px', borderRadius: '12px', textAlign: 'center', fontSize: '0.82rem', fontWeight: '800', border: '1px solid #fde68a' }}>
+              🪙 You'll earn +{estimatedCoinsEarned} Zeepzy Coins after completion!
             </div>
           )}
         </div>

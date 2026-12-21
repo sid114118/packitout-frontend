@@ -2,6 +2,7 @@ import React from 'react';
 import NotificationBell from '../../NotificationBell';
 import { useToast } from '../../ui/DialogProvider.jsx';
 import StorefrontIcon from '../../ui/StorefrontIcon.jsx';
+import { useCoinConfig } from '../../ui/CoinConfigProvider.jsx';
 
 export default function ProfileHeader({
   user,
@@ -17,6 +18,7 @@ export default function ProfileHeader({
   primaryShop,
 }) {
   const toast = useToast();
+  const { config: coinConfig } = useCoinConfig();
   const initial = (editForm.name || user?.name || "U").trim().charAt(0).toUpperCase();
 
   return (
@@ -214,10 +216,14 @@ export default function ProfileHeader({
           <div style={{ fontSize: '1.6rem', position: 'relative' }}>🎁</div>
           <div style={{ flex: 1, minWidth: 0, position: 'relative' }}>
             <div style={{ fontSize: '0.95rem', fontWeight: 800, color: '#fff' }}>
-              Refer & earn 50 🪙
+              {coinConfig.enabled && coinConfig.referralBonusCoins > 0
+                ? `Refer & earn ${coinConfig.referralBonusCoins} 🪙`
+                : 'Share Zeepzy with friends'}
             </div>
             <div style={{ fontSize: '0.78rem', color: '#94a3b8', fontWeight: 500, marginTop: '2px' }}>
-              Share your code — they get 50, you get 50.
+              {coinConfig.enabled && coinConfig.referralBonusCoins > 0
+                ? `Share your code — they get ${coinConfig.referralBonusCoins}, you get ${coinConfig.referralBonusCoins}.`
+                : 'Invite friends & family to shop from your local stores.'}
             </div>
           </div>
         </div>

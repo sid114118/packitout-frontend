@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import App from './App.jsx'
 import DialogProvider from './ui/DialogProvider.jsx'
 import { RankingProvider } from './ui/RankingProvider.jsx'
+import { CoinConfigProvider } from './ui/CoinConfigProvider.jsx'
 import './styles.css'
 
 window.addEventListener('vite:preloadError', () => {
@@ -45,7 +46,9 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   <React.StrictMode>
     <DialogProvider>
       <RankingProvider>
-        <App />
+        <CoinConfigProvider>
+          <App />
+        </CoinConfigProvider>
       </RankingProvider>
     </DialogProvider>
   </React.StrictMode>,

@@ -113,6 +113,26 @@ export default function ShopsTab({ shops, shopForm, setShopForm, handleShopSubmi
             <span style={{ fontWeight: 'bold', color: '#065f46' }}>⚡ Enable Fast Counter POS Billing (Walk-in Counter Billing + Offline-to-Online Customer Converter)</span>
           </label>
 
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', ...inputStyle, gridColumn: '1 / -1', backgroundColor: shopForm.coinsRedeemEnabled !== false ? '#fffbeb' : '#fff', borderColor: shopForm.coinsRedeemEnabled !== false ? '#f59e0b' : '#cbd5e1' }}>
+            <input 
+              type="checkbox" 
+              checked={shopForm.coinsRedeemEnabled !== false} 
+              onChange={e => setShopForm({...shopForm, coinsRedeemEnabled: e.target.checked})} 
+              style={{ transform: 'scale(1.2)' }}
+            />
+            <span style={{ fontWeight: 'bold', color: '#92400e' }}>🪙 Allow Coin Discounts (Customers can redeem coins at this shop)</span>
+          </label>
+
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', ...inputStyle, gridColumn: '1 / -1', backgroundColor: shopForm.coinsEarnEnabled !== false ? '#fffbeb' : '#fff', borderColor: shopForm.coinsEarnEnabled !== false ? '#f59e0b' : '#cbd5e1' }}>
+            <input 
+              type="checkbox" 
+              checked={shopForm.coinsEarnEnabled !== false} 
+              onChange={e => setShopForm({...shopForm, coinsEarnEnabled: e.target.checked})} 
+              style={{ transform: 'scale(1.2)' }}
+            />
+            <span style={{ fontWeight: 'bold', color: '#92400e' }}>🎁 Award Loyalty Coins (Customers earn coins on orders at this shop)</span>
+          </label>
+
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', ...inputStyle, gridColumn: '1 / -1', backgroundColor: shopForm.deliveryEnabledByAdmin ? '#f0fdf4' : '#fff', borderColor: shopForm.deliveryEnabledByAdmin ? '#16a34a' : '#cbd5e1' }}>
             <input 
               type="checkbox" 
@@ -212,6 +232,8 @@ export default function ShopsTab({ shops, shopForm, setShopForm, handleShopSubmi
           const isTogglingScanner = togglingKey === `${shop._id}_canUseBarcodeScanner`;
           const isTogglingPos = togglingKey === `${shop._id}_canUseCounterPos`;
           const isTogglingDelivery = togglingKey === `${shop._id}_deliveryEnabledByAdmin`;
+          const isTogglingCoinRedeem = togglingKey === `${shop._id}_coinsRedeemEnabled`;
+          const isTogglingCoinEarn = togglingKey === `${shop._id}_coinsEarnEnabled`;
           return (
             <div key={shop._id} style={{ backgroundColor: 'white', padding: '15px', borderRadius: '10px', boxShadow: '0 2px 4px rgba(0,0,0,0.05)', border: '1px solid #e2e8f0', display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
               <div>
@@ -270,6 +292,53 @@ export default function ShopsTab({ shops, shopForm, setShopForm, handleShopSubmi
                       }}
                     >
                       {isTogglingPos ? '...' : (shop.canUseCounterPos ? 'Turn OFF' : 'Enable ⚡')}
+                    </button>
+                  </div>
+
+                  {/* 1-Click Coin Discount & Earn Toggles */}
+                  <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '6px', borderTop: '1px dashed #e2e8f0' }}>
+                    <span style={{ fontWeight: 'bold', color: shop.coinsRedeemEnabled !== false ? '#b45309' : '#64748b' }}>
+                      🪙 Coin Discount: {shop.coinsRedeemEnabled !== false ? 'ON' : 'OFF'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isTogglingCoinRedeem}
+                      onClick={() => handleQuickTogglePermission(shop, 'coinsRedeemEnabled', '🪙 Coin Discount')}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        fontWeight: 'bold',
+                        fontSize: '0.75rem',
+                        cursor: isTogglingCoinRedeem ? 'wait' : 'pointer',
+                        backgroundColor: shop.coinsRedeemEnabled !== false ? '#fee2e2' : '#fef3c7',
+                        color: shop.coinsRedeemEnabled !== false ? '#b91c1c' : '#92400e',
+                      }}
+                    >
+                      {isTogglingCoinRedeem ? '...' : (shop.coinsRedeemEnabled !== false ? 'Turn OFF' : 'Enable 🪙')}
+                    </button>
+                  </div>
+
+                  <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '6px', borderTop: '1px dashed #e2e8f0' }}>
+                    <span style={{ fontWeight: 'bold', color: shop.coinsEarnEnabled !== false ? '#b45309' : '#64748b' }}>
+                      🎁 Coin Reward: {shop.coinsEarnEnabled !== false ? 'ON' : 'OFF'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isTogglingCoinEarn}
+                      onClick={() => handleQuickTogglePermission(shop, 'coinsEarnEnabled', '🎁 Coin Reward')}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        fontWeight: 'bold',
+                        fontSize: '0.75rem',
+                        cursor: isTogglingCoinEarn ? 'wait' : 'pointer',
+                        backgroundColor: shop.coinsEarnEnabled !== false ? '#fee2e2' : '#fef3c7',
+                        color: shop.coinsEarnEnabled !== false ? '#b91c1c' : '#92400e',
+                      }}
+                    >
+                      {isTogglingCoinEarn ? '...' : (shop.coinsEarnEnabled !== false ? 'Turn OFF' : 'Enable 🎁')}
                     </button>
                   </div>
 

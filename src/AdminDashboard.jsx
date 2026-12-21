@@ -13,6 +13,7 @@ import BrandRankingTab from './components/AdminDashboard/BrandRankingTab';
 import AnalyticsTab from './components/AdminDashboard/AnalyticsTab';
 import AdminRequestsTab from './components/AdminDashboard/AdminRequestsTab.jsx';
 import CampaignsTab from './components/AdminDashboard/CampaignsTab.jsx';
+import CoinsTab from './components/AdminDashboard/CoinsTab.jsx';
 import ZeepzyWordmark from './ui/ZeepzyWordmark.jsx';
 
 export default function AdminDashboard({ onExit }) {
@@ -40,6 +41,7 @@ export default function AdminDashboard({ onExit }) {
     name: "", phone: "", password: "", pincode: "",
     ownerName: "", fullAddress: "", operatingHours: "", shopImage: "",
     fssai: "", gst: "", panNumber: "", inventoryMode: "manual", canAddMasterProducts: false, canUseBarcodeScanner: false, canUseCounterPos: false,
+    coinsRedeemEnabled: true, coinsEarnEnabled: true,
     deliveryEnabledByAdmin: false, deliveryActive: false, deliveryMinOrder: 0, deliveryFee: 0, deliveryMaxDistanceKm: 3, deliveryEstimatedMins: 30
   };
   const [shopForm, setShopForm] = useState(initialShopForm);
@@ -237,6 +239,7 @@ export default function AdminDashboard({ onExit }) {
       ownerName: shop.ownerName || "", fullAddress: shop.fullAddress || "", operatingHours: shop.operatingHours || "", 
       shopImage: shop.shopImage || "", fssai: shop.fssai || "", gst: shop.gst || "", panNumber: shop.panNumber || "", 
       inventoryMode: shop.inventoryMode || "manual", canAddMasterProducts: shop.canAddMasterProducts || false, canUseBarcodeScanner: shop.canUseBarcodeScanner || false, canUseCounterPos: shop.canUseCounterPos || false,
+      coinsRedeemEnabled: shop.coinsRedeemEnabled !== false, coinsEarnEnabled: shop.coinsEarnEnabled !== false,
       deliveryEnabledByAdmin: shop.deliveryEnabledByAdmin || false, deliveryActive: shop.deliveryActive || false,
       deliveryMinOrder: shop.deliveryMinOrder || 0, deliveryFee: shop.deliveryFee || 0,
       deliveryMaxDistanceKm: shop.deliveryMaxDistanceKm || 3, deliveryEstimatedMins: shop.deliveryEstimatedMins || 30
@@ -270,6 +273,7 @@ export default function AdminDashboard({ onExit }) {
         <button onClick={() => setActiveTab("campaigns")} style={{ ...tabButtonStyle(activeTab === "campaigns"), backgroundColor: activeTab === "campaigns" ? '#15803d' : '#065f46', color: '#fff', border: '1px solid #34d399' }}>🌍 Campaigns ✨</button>
         <button onClick={() => setActiveTab("missed")} style={tabButtonStyle(activeTab === "missed")}>🔎 Missed Searches</button>
         <button onClick={() => setActiveTab("ranking")} style={tabButtonStyle(activeTab === "ranking")}>🎯 Ranking</button>
+        <button onClick={() => setActiveTab("coins")} style={tabButtonStyle(activeTab === "coins")}>🪙 Coins</button>
         <button onClick={() => setActiveTab("analytics")} style={tabButtonStyle(activeTab === "analytics")}>📈 Analytics</button>
       </div>
 
@@ -297,6 +301,8 @@ export default function AdminDashboard({ onExit }) {
             {activeTab === "missed" && <MissedSearchesTab />}
 
             {activeTab === "ranking" && <BrandRankingTab />}
+
+            {activeTab === "coins" && <CoinsTab onShopsChanged={fetchData} />}
             
             {activeTab === "analytics" && <AnalyticsTab />}
           </>
