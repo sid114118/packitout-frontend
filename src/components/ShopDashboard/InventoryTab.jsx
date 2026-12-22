@@ -78,14 +78,17 @@ export default function InventoryTab({
   const [variantForm, setVariantForm] = useState({ qnty: "", mrp: "", sellingPrice: "", name: "", barcode: "" });
   const [isSubmittingVariant, setIsSubmittingVariant] = useState(false);
 
-  const handleOpenVariantModal = (p) => {
+  const handleOpenVariantModal = (p, prefillBarcode = "") => {
+    const autoBarcode = String(
+      prefillBarcode || (scanResult?.status === 'unlinked' ? scanResult.barcode : "") || ""
+    ).trim();
     setVariantModalProduct(p);
     setVariantForm({
       qnty: "",
       mrp: p.mrp ? String(p.mrp) : "",
       sellingPrice: p.mrp ? String(p.mrp) : "",
       name: p.name || "",
-      barcode: ""
+      barcode: autoBarcode
     });
   };
 
@@ -132,7 +135,14 @@ export default function InventoryTab({
         throw new Error(data.error || "Failed to add variant");
       }
       toast(`Added ${variantForm.qnty} pack to your store!`);
+      const savedBarcode = variantForm.barcode.trim();
       setVariantModalProduct(null);
+      if (scanResult?.status === 'unlinked' && savedBarcode && savedBarcode === scanResult.barcode) {
+        setScanResult(null);
+        setBarcodeInput("");
+        setSelectedLinkProduct(null);
+        setLinkSearchQuery("");
+      }
       if (onInventoryRefresh) await onInventoryRefresh();
       if (fetchMasterCatalog) await fetchMasterCatalog();
     } catch (err) {
@@ -1303,23 +1313,48 @@ export default function InventoryTab({
                       )}
                     </div>
                   ) : linkSearchResults.length > 0 && (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '8px', maxHeight: '220px', overflowY: 'auto' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(220px, 1fr))', gap: '8px', maxHeight: '250px', overflowY: 'auto' }}>
                       {linkSearchResults.map(cand => (
                         <div
                           key={cand._id}
-                          onClick={() => {
-                            setSelectedLinkProduct(cand);
-                            setScanPriceInput(String(cand.mrp || ''));
-                            setScanMrpInput(String(cand.mrp || ''));
-                          }}
-                          style={{ backgroundColor: '#fff', padding: '8px 10px', borderRadius: '8px', border: '1px solid #fde68a', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
+                          style={{ backgroundColor: '#fff', padding: '8px 10px', borderRadius: '8px', border: '1px solid #fde68a', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: '8px' }}
                         >
-                          <div style={{ width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                            {cand.image ? <img src={cdnImage(cand.image, 80)} style={{ maxWidth: '32px', maxHeight: '32px', objectFit: 'contain' }} alt="" /> : (cand.emoji || '📦')}
+                          <div
+                            onClick={() => {
+                              setSelectedLinkProduct(cand);
+                              setScanPriceInput(String(cand.mrp || ''));
+                              setScanMrpInput(String(cand.mrp || ''));
+                            }}
+                            style={{ cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
+                          >
+                            <div style={{ width: '36px', height: '36px', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                              {cand.image ? <img src={cdnImage(cand.image, 80)} style={{ maxWidth: '32px', maxHeight: '32px', objectFit: 'contain' }} alt="" /> : (cand.emoji || '📦')}
+                            </div>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 800, fontSize: '0.8rem', color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{cand.name}</div>
+                              <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>{cand.qnty} • MRP ₹{cand.mrp}</div>
+                            </div>
                           </div>
-                          <div style={{ minWidth: 0 }}>
-                            <div style={{ fontWeight: 800, fontSize: '0.8rem', color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{cand.name}</div>
-                            <div style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 600 }}>{cand.qnty} • MRP ₹{cand.mrp}</div>
+                          <div style={{ display: 'flex', gap: '6px' }}>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedLinkProduct(cand);
+                                setScanPriceInput(String(cand.mrp || ''));
+                                setScanMrpInput(String(cand.mrp || ''));
+                              }}
+                              style={{ flex: 1, padding: '5px 6px', borderRadius: '6px', border: '1px solid #f59e0b', backgroundColor: '#fffbeb', color: '#b45309', fontWeight: 800, fontSize: '0.72rem', cursor: 'pointer' }}
+                            >
+                              🔗 Same Item
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleOpenVariantModal(cand, scanResult.barcode)}
+                              style={{ flex: 1, padding: '5px 6px', borderRadius: '6px', border: '1px solid #7dd3fc', backgroundColor: '#f0f9ff', color: '#0369a1', fontWeight: 800, fontSize: '0.72rem', cursor: 'pointer' }}
+                              title="Create a new pack size/variant using this product's photo & details with the scanned barcode auto-filled"
+                            >
+                              ⚖️ New Size
+                            </button>
                           </div>
                         </div>
                       ))}
@@ -1361,6 +1396,14 @@ export default function InventoryTab({
                       style={{ padding: '9px 14px', backgroundColor: '#d97706', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
                     >
                       {isLinkingBarcode ? '⏳ Linking...' : '🔗 Link Barcode & Add to Store'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenVariantModal(selectedLinkProduct, scanResult.barcode)}
+                      style={{ padding: '9px 12px', backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #7dd3fc', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
+                      title="Add a different pack size/variant with this barcode auto-filled"
+                    >
+                      ⚖️ Different Size?
                     </button>
                     <button
                       type="button"
