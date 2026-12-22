@@ -159,7 +159,12 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
         body: JSON.stringify({ pincode: effectivePin, primaryShop: targetId })
       });
       if (!res.ok) {
-        toast("Could not save shop. Try again.", 'error');
+        if (res.status === 401) {
+          toast("Session expired. Please log in again.", 'error');
+        } else {
+          const errData = await res.json().catch(() => ({}));
+          toast(errData?.error || "Could not save shop. Try again.", 'error');
+        }
         return;
       }
       const updatedUser = await res.json();

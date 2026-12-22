@@ -93,7 +93,10 @@ export default function ShopFeed({
       const res = await userFetch(user, `/users/${user._id}`, { method: 'PATCH', body: JSON.stringify({ primaryShop: newShop._id }) });
       if (res.ok) {
         const updated = await res.json();
-        if (onUserUpdate) onUserUpdate(updated, { clearCart: true });
+        const next = user?.sessionToken && !updated?.sessionToken
+          ? { ...updated, sessionToken: user.sessionToken }
+          : updated;
+        if (onUserUpdate) onUserUpdate(next, { clearCart: true });
         triggerShopWelcome({
           name: newShop.name,
           pincode: newShop.pincode,

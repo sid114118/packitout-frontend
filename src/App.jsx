@@ -571,8 +571,16 @@ export default function App() {
 
   const handleUserUpdate = (updatedUser, { clearCart = false } = {}) => {
     if (!updatedUser) return;
-    try { localStorage.setItem("packitout_user", JSON.stringify(updatedUser)); } catch (e) {}
-    setLoggedInUser(updatedUser);
+    let preservedToken = updatedUser.sessionToken || loggedInUserRef.current?.sessionToken;
+    if (!preservedToken) {
+      try {
+        const raw = localStorage.getItem("packitout_user");
+        preservedToken = raw ? JSON.parse(raw)?.sessionToken : undefined;
+      } catch {}
+    }
+    const next = preservedToken ? { ...updatedUser, sessionToken: preservedToken } : updatedUser;
+    try { localStorage.setItem("packitout_user", JSON.stringify(next)); } catch (e) {}
+    setLoggedInUser(next);
     if (clearCart) {
       setCart([]);
       // Shop changed → category/brand filters from the previous shop's catalog
