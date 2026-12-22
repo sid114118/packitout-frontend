@@ -101,7 +101,34 @@ export default function ShopsTab({ shops, shopForm, setShopForm, handleShopSubmi
               onChange={e => setShopForm({...shopForm, canUseBarcodeScanner: e.target.checked})} 
               style={{ transform: 'scale(1.2)' }}
             />
-            <span style={{ fontWeight: 'bold', color: '#1e3a8a' }}>🔫 Enable Hardware Barcode Scanner (USB / Bluetooth Scanner Gun + Scan-to-Link)</span>
+            <span style={{ fontWeight: 'bold', color: '#1e3a8a' }}>🔫 Enable Barcode Scanner (USB / Bluetooth Gun + Camera Scan + Scan-to-Link)</span>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', ...inputStyle, gridColumn: '1 / -1', backgroundColor: shopForm.canRequestCatalogItems !== false ? '#f0fdfa' : '#fff', borderColor: shopForm.canRequestCatalogItems !== false ? '#14b8a6' : '#cbd5e1' }}>
+            <input 
+              type="checkbox" 
+              checked={shopForm.canRequestCatalogItems !== false} 
+              onChange={e => setShopForm({...shopForm, canRequestCatalogItems: e.target.checked})} 
+              style={{ transform: 'scale(1.2)' }}
+            />
+            <span style={{ fontWeight: 'bold', color: '#0f766e' }}>📩 Allow Send New Item + Barcode to Admin</span>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', ...inputStyle, gridColumn: '1 / -1', backgroundColor: shopForm.canEditMrp !== false ? '#fffbeb' : '#fff', borderColor: shopForm.canEditMrp !== false ? '#f59e0b' : '#cbd5e1' }}>
+            <input 
+              type="checkbox" 
+              checked={shopForm.canEditMrp !== false} 
+              onChange={e => setShopForm({...shopForm, canEditMrp: e.target.checked})} 
+              style={{ transform: 'scale(1.2)' }}
+            />
+            <span style={{ fontWeight: 'bold', color: '#92400e' }}>🏷️ Allow Change Global MRP (Old/New MRP Update)</span>
+          </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', ...inputStyle, gridColumn: '1 / -1', backgroundColor: shopForm.canUseCombos !== false ? '#fff7ed' : '#fff', borderColor: shopForm.canUseCombos !== false ? '#f97316' : '#cbd5e1' }}>
+            <input 
+              type="checkbox" 
+              checked={shopForm.canUseCombos !== false} 
+              onChange={e => setShopForm({...shopForm, canUseCombos: e.target.checked})} 
+              style={{ transform: 'scale(1.2)' }}
+            />
+            <span style={{ fontWeight: 'bold', color: '#c2410c' }}>🎁 Enable Combos Offers Tab (Shop Dashboard)</span>
           </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', ...inputStyle, gridColumn: '1 / -1', backgroundColor: shopForm.canUseCounterPos ? '#ecfdf5' : '#fff', borderColor: shopForm.canUseCounterPos ? '#10b981' : '#cbd5e1' }}>
             <input 

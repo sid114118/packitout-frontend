@@ -1,19 +1,43 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { adminFetch } from '../../utils/api.js';
+import { useToast, usePrompt } from '../../ui/DialogProvider.jsx';
+import { cdnImage } from '../../utils/cloudinaryUrl.js';
 
-export default function AdminRequestsTab() {
-  const [requests, setRequests] = useState([]);
+const DEFAULT_CATEGORIES = [
+  "Breakfast Cereals", "Dairy,Bread & Eggs", "Fruits & Veg", "Atta & Rice", "Dal & Pulses",
+  "Oil,Ghee & Salt", "Sauces & Spreads", "Chips & Namkeen", "Drinks & Juices",
+  "Sweets & Chocolates", "Ice Creams", "Tea & Coffee", "Instant Food", "Bakery & Biscuits",
+  "Healthy & Diet Snacks", "Spices & Condiments", "Dry Fruits & Cereals", "Bath & Body",
+  "Beauty & Grooming", "Health & Pharma", "Cleaners & Repellents", "Baby Care",
+  "Pet Care", "Pooja Needs", "Home & Office"
+];
+
+export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES }) {
+  const toast = useToast();
+  const askForValue = usePrompt();
+
+  const [section, setSection] = useState('shop_catalog'); // 'shop_catalog' | 'customer'
+  const [statusFilter, setStatusFilter] = useState('Pending'); // 'Pending' | 'Approved' | 'Rejected' | 'All'
+
+  const [catalogRequests, setCatalogRequests] = useState([]);
+  const [customerRequests, setCustomerRequests] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    fetchData();
-  }, []);
+  const [editingId, setEditingId] = useState(null);
+  const [editForm, setEditForm] = useState({});
+  const [processingId, setProcessingId] = useState(null);
 
-  const fetchData = async () => {
+  const fetchAll = async () => {
+    setLoading(true);
     try {
-      const res = await adminFetch('/admin/product-requests');
-      const data = await res.json();
-      setRequests(Array.isArray(data) ? data : []);
+      const [shopRes, custRes] = await Promise.all([
+        adminFetch('/admin/catalog-requests'),
+        adminFetch('/admin/product-requests'),
+      ]);
+      const shopData = shopRes.ok ? await shopRes.json().catch(() => []) : [];
+      const custData = custRes.ok ? await custRes.json().catch(() => []) : [];
+      setCatalogRequests(Array.isArray(shopData) ? shopData : []);
+      setCustomerRequests(Array.isArray(custData) ? custData : []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -21,61 +45,399 @@ export default function AdminRequestsTab() {
     }
   };
 
-  if (loading) return <div style={{ textAlign: 'center', color: '#64748b' }}>Loading requests...</div>;
+  useEffect(() => {
+    fetchAll();
+  }, []);
+
+  const pendingShopCount = useMemo(
+    () => catalogRequests.filter(r => r.status === 'Pending').length,
+    [catalogRequests]
+  );
+
+  const filteredShopRequests = useMemo(() => {
+    if (statusFilter === 'All') return catalogRequests;
+    return catalogRequests.filter(r => r.status === statusFilter);
+  }, [catalogRequests, statusFilter]);
+
+  const startEdit = (req) => {
+    setEditingId(req._id);
+    setEditForm({
+      name: req.name || '',
+      brand: req.brand || '',
+      category: req.category || '',
+      subCategory: req.subCategory || '',
+      mrp: String(req.mrp ?? ''),
+      qnty: req.qnty || '',
+      barcode: req.barcode || '',
+      emoji: req.emoji || '',
+      image: req.image || '',
+      searchTags: '',
+    });
+  };
+
+  const handleApprove = async (req, customBody = null) => {
+    setProcessingId(req._id);
+    try {
+      const payload = customBody || {
+        name: req.name,
+        brand: req.brand,
+        category: req.category,
+        subCategory: req.subCategory,
+        mrp: req.mrp,
+        qnty: req.qnty,
+        barcode: req.barcode,
+        emoji: req.emoji,
+        image: req.image,
+      };
+      const res = await adminFetch(`/admin/catalog-requests/${req._id}/approve`, {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Failed to approve request', 'error');
+      } else {
+        toast(`✅ Added "${data?.product?.name || payload.name}" to Master Catalog!`);
+        setEditingId(null);
+        await fetchAll();
+      }
+    } catch {
+      toast('Network error while approving request', 'error');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  const handleReject = async (req) => {
+    const reason = await askForValue({
+      title: 'Reject Catalog Request',
+      message: `Optional reason for rejecting "${req.name}" (shown to the shop):`,
+      defaultValue: '',
+      placeholder: 'e.g. Already exists under another name / invalid MRP',
+      confirmText: 'Reject Request',
+    });
+    if (reason === null) return;
+    setProcessingId(req._id);
+    try {
+      const res = await adminFetch(`/admin/catalog-requests/${req._id}/reject`, {
+        method: 'POST',
+        body: JSON.stringify({ reason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Failed to reject request', 'error');
+      } else {
+        toast(`Rejected "${req.name}"`);
+        if (editingId === req._id) setEditingId(null);
+        await fetchAll();
+      }
+    } catch {
+      toast('Network error while rejecting request', 'error');
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
+  if (loading) {
+    return <div style={{ textAlign: 'center', color: '#64748b', padding: '40px' }}>Loading requests...</div>;
+  }
 
   return (
-    <div style={{ background: '#fff', borderRadius: '16px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-      <h3 style={{ padding: '20px', margin: 0, borderBottom: '1px solid #e2e8f0', color: '#0f172a', fontWeight: '900' }}>User Product Requests</h3>
-      
-      {requests.length === 0 ? (
-        <div style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>No requests yet.</div>
-      ) : (
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.9rem' }}>
-            <thead>
-              <tr style={{ background: '#f8fafc', color: '#475569' }}>
-                <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Product Name</th>
-                <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Brand</th>
-                <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>User</th>
-                <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Target Shop</th>
-                <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Pincode</th>
-                <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Date</th>
-                <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Status</th>
-              </tr>
-            </thead>
-            <tbody>
-              {requests.map(req => (
-                <tr key={req._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                  <td style={{ padding: '12px 16px', fontWeight: 'bold', color: '#0f172a' }}>{req.productName}</td>
-                  <td style={{ padding: '12px 16px', color: '#334155' }}>{req.brand || '-'}</td>
-                  <td style={{ padding: '12px 16px', color: '#334155' }}>
-                    {req.userId ? (
-                      <div>
-                        <div>{req.userId.name || "Customer"}</div>
-                        <div style={{ fontSize: '0.8rem', color: '#64748b' }}>{req.userId.phone}</div>
-                      </div>
-                    ) : 'Unknown'}
-                  </td>
-                  <td style={{ padding: '12px 16px', color: '#334155' }}>
-                    {req.shopId ? req.shopId.name : <span style={{color: '#94a3b8', fontStyle: 'italic'}}>Any shop</span>}
-                  </td>
-                  <td style={{ padding: '12px 16px', color: '#64748b' }}>{req.pincode || '-'}</td>
-                  <td style={{ padding: '12px 16px', color: '#64748b' }}>{new Date(req.createdAt).toLocaleDateString()}</td>
-                  <td style={{ padding: '12px 16px' }}>
-                    <span style={{ 
-                      background: req.status === 'Added' ? '#dcfce7' : '#fef3c7', 
-                      color: req.status === 'Added' ? '#166534' : '#92400e', 
-                      padding: '4px 8px', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 'bold' 
-                    }}>
-                      {req.status}
-                    </span>
-                  </td>
-                </tr>
+    <div style={{ maxWidth: '1100px', margin: '0 auto' }}>
+      {/* Top Section Switch */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px', marginBottom: '18px' }}>
+        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setSection('shop_catalog')}
+            style={{
+              padding: '10px 16px',
+              borderRadius: '10px',
+              border: 'none',
+              fontWeight: 900,
+              cursor: 'pointer',
+              backgroundColor: section === 'shop_catalog' ? '#0f766e' : '#e2e8f0',
+              color: section === 'shop_catalog' ? '#fff' : '#334155',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+            }}
+          >
+            <span>🏪 Shop New Item &amp; Barcode Requests</span>
+            {pendingShopCount > 0 && (
+              <span style={{ backgroundColor: '#ef4444', color: '#fff', borderRadius: '999px', padding: '2px 8px', fontSize: '0.75rem' }}>
+                {pendingShopCount} Pending
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('customer')}
+            style={{
+              padding: '10px 16px',
+              borderRadius: '10px',
+              border: 'none',
+              fontWeight: 900,
+              cursor: 'pointer',
+              backgroundColor: section === 'customer' ? '#0f172a' : '#e2e8f0',
+              color: section === 'customer' ? '#fff' : '#334155',
+            }}
+          >
+            👤 Customer Product Requests ({customerRequests.length})
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={fetchAll}
+          style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#fff', fontWeight: 800, cursor: 'pointer', color: '#334155' }}
+        >
+          🔄 Refresh
+        </button>
+      </div>
+
+      {section === 'shop_catalog' ? (
+        <div style={{ background: '#fff', borderRadius: '16px', border: '1px solid #e2e8f0', padding: '20px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '16px' }}>
+            <div>
+              <h3 style={{ margin: 0, color: '#0f172a', fontWeight: 900 }}>
+                🏪 Shop-Submitted Items &amp; Barcodes
+              </h3>
+              <div style={{ fontSize: '0.82rem', color: '#64748b', marginTop: '3px' }}>
+                Approving adds the item directly to the Master Catalog so all shops can scan &amp; add it.
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+              {['Pending', 'Approved', 'Rejected', 'All'].map(st => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: '16px',
+                    border: 'none',
+                    fontWeight: 800,
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                    backgroundColor: statusFilter === st ? '#0f172a' : '#f1f5f9',
+                    color: statusFilter === st ? '#fff' : '#475569',
+                  }}
+                >
+                  {st} ({st === 'All' ? catalogRequests.length : catalogRequests.filter(r => r.status === st).length})
+                </button>
               ))}
-            </tbody>
-          </table>
+            </div>
+          </div>
+
+          {filteredShopRequests.length === 0 ? (
+            <div style={{ padding: '40px', textAlign: 'center', color: '#64748b', fontWeight: 700 }}>
+              No {statusFilter === 'All' ? '' : statusFilter.toLowerCase()} shop item requests.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              {filteredShopRequests.map((req) => {
+                const isEditing = editingId === req._id;
+                const isBusy = processingId === req._id;
+                return (
+                  <div
+                    key={req._id}
+                    style={{
+                      border: req.status === 'Pending' ? '1.5px solid #99f6e4' : '1px solid #e2e8f0',
+                      backgroundColor: req.status === 'Pending' ? '#f0fdfa' : '#f8fafc',
+                      borderRadius: '14px',
+                      padding: '16px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
+                      <div style={{ display: 'flex', gap: '14px', alignItems: 'flex-start', flex: 1, minWidth: '240px' }}>
+                        <div style={{ width: '60px', height: '60px', borderRadius: '10px', backgroundColor: '#fff', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '26px', flexShrink: 0 }}>
+                          {req.image ? (
+                            <img src={cdnImage(req.image, 140)} alt="" style={{ maxWidth: '52px', maxHeight: '52px', objectFit: 'contain' }} />
+                          ) : (
+                            req.emoji || '📦'
+                          )}
+                        </div>
+                        <div>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span style={{ fontWeight: 900, fontSize: '1.02rem', color: '#0f172a' }}>{req.name}</span>
+                            <span
+                              style={{
+                                padding: '2px 8px',
+                                borderRadius: '6px',
+                                fontSize: '0.74rem',
+                                fontWeight: 800,
+                                backgroundColor: req.status === 'Approved' ? '#dcfce7' : req.status === 'Rejected' ? '#fee2e2' : '#fef3c7',
+                                color: req.status === 'Approved' ? '#166534' : req.status === 'Rejected' ? '#b91c1c' : '#92400e',
+                              }}
+                            >
+                              {req.status}
+                            </span>
+                          </div>
+                          <div style={{ fontSize: '0.84rem', color: '#334155', fontWeight: 700, marginTop: '4px' }}>
+                            MRP: ₹{req.mrp} {req.qnty ? `• Pack: ${req.qnty}` : ''} {req.brand ? `• Brand: ${req.brand}` : ''} {req.category ? `• ${req.category}` : ''}
+                          </div>
+                          <div style={{ fontSize: '0.8rem', color: '#0f766e', fontWeight: 800, marginTop: '4px' }}>
+                            {req.barcode ? `🔫 Barcode: ${req.barcode}` : 'No barcode provided'}
+                          </div>
+                          <div style={{ fontSize: '0.76rem', color: '#64748b', marginTop: '4px' }}>
+                            🏪 From: <strong>{req.shopId?.name || 'Unknown Shop'}</strong> {req.shopId?.phone ? `(${req.shopId.phone})` : ''} • {new Date(req.createdAt).toLocaleString()}
+                          </div>
+                          {req.notes && (
+                            <div style={{ fontSize: '0.78rem', color: '#475569', marginTop: '4px', fontStyle: 'italic' }}>
+                              Note: "{req.notes}"
+                            </div>
+                          )}
+                          {req.status === 'Rejected' && req.rejectionReason && (
+                            <div style={{ fontSize: '0.78rem', color: '#b91c1c', fontWeight: 700, marginTop: '4px' }}>
+                              Rejection reason: {req.rejectionReason}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      {req.status === 'Pending' && !isEditing && (
+                        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleApprove(req)}
+                            style={{ padding: '8px 14px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: isBusy ? 'wait' : 'pointer' }}
+                          >
+                            {isBusy ? '⏳...' : '✅ Approve & Add to Catalog'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => startEdit(req)}
+                            style={{ padding: '8px 12px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
+                          >
+                            ✏️ Edit &amp; Approve
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => handleReject(req)}
+                            style={{ padding: '8px 12px', backgroundColor: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
+                          >
+                            ❌ Reject
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {isEditing && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          handleApprove(req, {
+                            ...editForm,
+                            mrp: Number(editForm.mrp),
+                            searchTags: editForm.searchTags
+                              ? editForm.searchTags.split(',').map(s => s.trim()).filter(Boolean)
+                              : [],
+                          });
+                        }}
+                        style={{ marginTop: '14px', padding: '14px', backgroundColor: '#fff', borderRadius: '10px', border: '1.5px solid #3b82f6', display: 'flex', flexDirection: 'column', gap: '10px' }}
+                      >
+                        <div style={{ fontWeight: 800, color: '#1e3a8a', fontSize: '0.88rem' }}>
+                          ✏️ Review / Edit Details Before Adding to Master Catalog
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: '10px' }}>
+                          <input required type="text" placeholder="Product Name *" value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} style={inputStyle} />
+                          <input type="text" placeholder="Brand" value={editForm.brand} onChange={e => setEditForm({ ...editForm, brand: e.target.value })} style={inputStyle} />
+                          <select value={editForm.category} onChange={e => setEditForm({ ...editForm, category: e.target.value })} style={inputStyle}>
+                            <option value="">Select Category</option>
+                            {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                          <input type="text" placeholder="Sub Category" value={editForm.subCategory} onChange={e => setEditForm({ ...editForm, subCategory: e.target.value })} style={inputStyle} />
+                          <input required type="number" step="any" min="0.01" placeholder="MRP (₹) *" value={editForm.mrp} onChange={e => setEditForm({ ...editForm, mrp: e.target.value })} style={inputStyle} />
+                          <input type="text" placeholder="Pack Size (e.g. 100g)" value={editForm.qnty} onChange={e => setEditForm({ ...editForm, qnty: e.target.value })} style={inputStyle} />
+                          <input type="text" placeholder="Barcode" value={editForm.barcode} onChange={e => setEditForm({ ...editForm, barcode: e.target.value })} style={inputStyle} />
+                          <input type="text" placeholder="Emoji" value={editForm.emoji} onChange={e => setEditForm({ ...editForm, emoji: e.target.value })} style={inputStyle} />
+                          <input type="text" placeholder="Image URL" value={editForm.image} onChange={e => setEditForm({ ...editForm, image: e.target.value })} style={inputStyle} />
+                          <input type="text" placeholder="Search Tags (comma separated)" value={editForm.searchTags} onChange={e => setEditForm({ ...editForm, searchTags: e.target.value })} style={inputStyle} />
+                        </div>
+                        <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                          <button type="button" onClick={() => setEditingId(null)} style={{ padding: '8px 14px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}>
+                            Cancel
+                          </button>
+                          <button type="submit" disabled={isBusy} style={{ padding: '8px 16px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: isBusy ? 'wait' : 'pointer' }}>
+                            {isBusy ? 'Saving...' : '✅ Save & Add to Master Catalog'}
+                          </button>
+                        </div>
+                      </form>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : (
+        <div style={{ background: '#fff', borderRadius: '16px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+          <h3 style={{ padding: '20px', margin: 0, borderBottom: '1px solid #e2e8f0', color: '#0f172a', fontWeight: '900' }}>User Product Requests</h3>
+
+          {customerRequests.length === 0 ? (
+            <div style={{ padding: '40px', textAlign: 'center', color: '#64748b' }}>No customer requests yet.</div>
+          ) : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.9rem' }}>
+                <thead>
+                  <tr style={{ background: '#f8fafc', color: '#475569' }}>
+                    <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Product Name</th>
+                    <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Brand</th>
+                    <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>User</th>
+                    <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Target Shop</th>
+                    <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Pincode</th>
+                    <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Date</th>
+                    <th style={{ padding: '12px 16px', borderBottom: '1px solid #e2e8f0' }}>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {customerRequests.map(req => (
+                    <tr key={req._id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                      <td style={{ padding: '12px 16px', fontWeight: 'bold', color: '#0f172a' }}>{req.productName}</td>
+                      <td style={{ padding: '12px 16px', color: '#334155' }}>{req.brand || '-'}</td>
+                      <td style={{ padding: '12px 16px', color: '#334155' }}>
+                        {req.userId ? (
+                          <div>
+                            <div>{req.userId.name || "Customer"}</div>
+                            <div style={{ fontSize: '0.8rem', color: '#64748b' }}>{req.userId.phone}</div>
+                          </div>
+                        ) : 'Unknown'}
+                      </td>
+                      <td style={{ padding: '12px 16px', color: '#334155' }}>
+                        {req.shopId ? req.shopId.name : <span style={{ color: '#94a3b8', fontStyle: 'italic' }}>Any shop</span>}
+                      </td>
+                      <td style={{ padding: '12px 16px', color: '#64748b' }}>{req.pincode || '-'}</td>
+                      <td style={{ padding: '12px 16px', color: '#64748b' }}>{new Date(req.createdAt).toLocaleDateString()}</td>
+                      <td style={{ padding: '12px 16px' }}>
+                        <span style={{
+                          background: req.status === 'Added' ? '#dcfce7' : '#fef3c7',
+                          color: req.status === 'Added' ? '#166534' : '#92400e',
+                          padding: '4px 8px', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 'bold'
+                        }}>
+                          {req.status}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
     </div>
   );
 }
+
+const inputStyle = {
+  padding: '9px 10px',
+  border: '1px solid #cbd5e1',
+  borderRadius: '8px',
+  fontSize: '0.86rem',
+  width: '100%',
+  boxSizing: 'border-box',
+};

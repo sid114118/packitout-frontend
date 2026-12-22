@@ -14,6 +14,7 @@
     "@onesignal/capacitor-plugin": "^1.2.0",
     "firebase": "^12.13.0",
     "fuse.js": "^7.5.0",
+    "html5-qrcode": "^2.3.9",
     "jspdf": "^4.2.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^1.52.0",

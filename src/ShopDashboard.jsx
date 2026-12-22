@@ -33,8 +33,10 @@ const cacheSlimInventory = (shopId, inventory) => {
         brand: item?.product?.brand,
         qnty: item?.product?.qnty,
         mrp: item?.product?.mrp,
+        emoji: item?.product?.emoji,
         image: item?.product?.image,
         category: item?.product?.category,
+        barcode: item?.product?.barcode,
       },
       sellingPrice: item?.sellingPrice,
       inStock: item?.inStock,
@@ -282,6 +284,13 @@ export default function ShopDashboard({ user, onExit }) {
     }
   }, [activeTab]);
 
+  // Ensure activeTab leaves combos if Admin disables Combos for this shop
+  useEffect(() => {
+    if (activeTab === "combos" && shopData?.canUseCombos === false) {
+      setActiveTab("orders");
+    }
+  }, [activeTab, shopData?.canUseCombos]);
+
   // --- LOGIC ---
   // ⚡ FIX #4 — mergeSlimShop: the server now returns a slim shop doc (no
   // populated inventory) for toggle/profile-patch so the response is instant.
@@ -434,6 +443,44 @@ export default function ShopDashboard({ user, onExit }) {
     } catch (err) {
       console.log(err);
       refreshShopData();
+    }
+  };
+
+  const handleGlobalMrpUpdate = async (productId, newMrp) => {
+    const mrpVal = Number(newMrp);
+    if (!Number.isFinite(mrpVal) || mrpVal <= 0) {
+      toast("Please enter a valid MRP (greater than 0)", "error");
+      return false;
+    }
+    try {
+      const res = await shopFetch(shopData, `/shops/${shopData._id}/products/${productId}/mrp`, {
+        method: "PATCH",
+        body: JSON.stringify({ mrp: mrpVal })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Failed to update MRP", "error");
+        return false;
+      }
+      const savedMrp = Number(data?.product?.mrp ?? mrpVal);
+      setShopData(prev => {
+        const nextInv = (prev?.inventory || []).map(item => {
+          const id = item?.product?._id || item?.product;
+          if (String(id) === String(productId) && item.product && typeof item.product === 'object') {
+            return { ...item, product: { ...item.product, mrp: savedMrp } };
+          }
+          return item;
+        });
+        cacheSlimInventory(shopData._id, nextInv);
+        return { ...prev, inventory: nextInv };
+      });
+      setMasterCatalog(prev => prev.map(m => String(m?._id) === String(productId) ? { ...m, mrp: savedMrp } : m));
+      toast(`Updated global MRP to ₹${savedMrp}!`);
+      return true;
+    } catch (err) {
+      console.log(err);
+      toast("Network error while updating MRP", "error");
+      return false;
     }
   };
 
@@ -706,7 +753,9 @@ export default function ShopDashboard({ user, onExit }) {
         </button>
         <button onClick={() => setActiveTab("parchis")} style={tabStyle(activeTab === "parchis")}>🧾 Parchis {parchiRequests.length > 0 && <span style={badgeStyle}>{parchiRequests.length}</span>}</button>
         <button onClick={() => setActiveTab("inventory")} style={tabStyle(activeTab === "inventory")}>📊 Manage Inventory</button>
-        <button onClick={() => setActiveTab("combos")} style={{ ...tabStyle(activeTab === "combos"), backgroundColor: activeTab === "combos" ? '#d97706' : '#78350f', color: '#fff', border: '1px solid #f59e0b' }}>🎁 Combos Offers ✨</button>
+        {shopData?.canUseCombos !== false && (
+          <button onClick={() => setActiveTab("combos")} style={{ ...tabStyle(activeTab === "combos"), backgroundColor: activeTab === "combos" ? '#d97706' : '#78350f', color: '#fff', border: '1px solid #f59e0b' }}>🎁 Combos Offers ✨</button>
+        )}
         <button onClick={() => setActiveTab("requests")} style={tabStyle(activeTab === "requests")}>🛎️ Product Requests</button>
         <button onClick={() => setActiveTab("reviews")} style={tabStyle(activeTab === "reviews")}>⭐ Reviews</button>
         <button onClick={() => setActiveTab("complaints")} style={tabStyle(activeTab === "complaints")}>📣 Complaints</button>
@@ -759,12 +808,13 @@ export default function ShopDashboard({ user, onExit }) {
             isInventoryLoading={isInventoryLoading}
             handleInventoryUpdate={handleInventoryUpdate}
             handleInventoryRemove={handleInventoryRemove}
+            handleGlobalMrpUpdate={handleGlobalMrpUpdate}
             onInventoryRefresh={refreshShopData}
             fetchMasterCatalog={fetchMasterCatalog}
           />
         )}
         {activeTab === "requests" && <RequestsTab shopData={shopData} />}
-        {activeTab === "combos" && <CombosTab shopData={shopData} masterCatalog={masterCatalog} onComboRefresh={refreshShopData} />}
+        {activeTab === "combos" && shopData?.canUseCombos !== false && <CombosTab shopData={shopData} masterCatalog={masterCatalog} onComboRefresh={refreshShopData} />}
         {activeTab === "reviews" && <ShopReviews shopId={shopData._id} shopRating={shopData.rating} totalReviews={shopData.totalReviews} />}
         {activeTab === "complaints" && <ComplaintsTab shop={shopData} />}
       </div>

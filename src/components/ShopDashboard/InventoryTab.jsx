@@ -3,8 +3,18 @@ import Fuse from 'fuse.js';
 import { useToast, useConfirm, usePrompt } from '../../ui/DialogProvider.jsx';
 import { cdnImage } from '../../utils/cloudinaryUrl.js';
 import { shopFetch } from '../../utils/api.js';
+import CameraBarcodeModal from './CameraBarcodeModal.jsx';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
+
+const REQUEST_CATEGORIES = [
+  "Breakfast Cereals", "Dairy,Bread & Eggs", "Fruits & Veg", "Atta & Rice", "Dal & Pulses",
+  "Oil,Ghee & Salt", "Sauces & Spreads", "Chips & Namkeen", "Drinks & Juices",
+  "Sweets & Chocolates", "Ice Creams", "Tea & Coffee", "Instant Food", "Bakery & Biscuits",
+  "Healthy & Diet Snacks", "Spices & Condiments", "Dry Fruits & Cereals", "Bath & Body",
+  "Beauty & Grooming", "Health & Pharma", "Cleaners & Repellents", "Baby Care",
+  "Pet Care", "Pooja Needs", "Home & Office"
+];
 
 export default function InventoryTab({
   shopData,
@@ -14,6 +24,7 @@ export default function InventoryTab({
   isInventoryLoading = false,
   handleInventoryUpdate,
   handleInventoryRemove,
+  handleGlobalMrpUpdate,
   onInventoryRefresh,
   fetchMasterCatalog,
   masterCatalogTotal = 0,
@@ -34,10 +45,16 @@ export default function InventoryTab({
     setVisibleCount(30);
   }, [inventoryFilter, appliedSearch]);
 
-  // States for Inline Price Editing
+  // States for Inline Price & MRP Editing
   const [editingId, setEditingId] = useState(null);
   const [tempPrice, setTempPrice] = useState("");
+  const [editingMrpId, setEditingMrpId] = useState(null);
+  const [tempMrp, setTempMrp] = useState("");
+  const [isSavingMrp, setIsSavingMrp] = useState(false);
   const [addingId, setAddingId] = useState(null);
+
+  const canEditMrp = shopData?.canEditMrp !== false;
+  const canRequestCatalog = shopData?.canRequestCatalogItems !== false;
 
   // 🚀 STATE FOR BULK IMPORT
   const [isImporting, setIsImporting] = useState(false);
@@ -119,14 +136,11 @@ export default function InventoryTab({
     }
   };
 
-  const handleImageUpload = async (e) => {
-    const file = e.target.files?.[0];
+  const uploadProductImageFile = async (file, onUrl, setUploadingFlag) => {
     if (!file) return;
-    setIsUploadingImage(true);
-
+    setUploadingFlag(true);
     const formData = new FormData();
     formData.append("image", file);
-
     try {
       const res = await shopFetch(shopData, "/master-products/upload-image", {
         method: "POST",
@@ -137,15 +151,25 @@ export default function InventoryTab({
         throw new Error(err.error || "Upload failed");
       }
       const data = await res.json();
-      setNewProductForm(prev => ({ ...prev, image: data.url }));
+      onUrl(data.url);
       toast("Image uploaded successfully!");
     } catch (err) {
       console.error(err);
       toast(err.message, "error");
     } finally {
-      setIsUploadingImage(false);
-      e.target.value = null;
+      setUploadingFlag(false);
     }
+  };
+
+  const handleImageUpload = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await uploadProductImageFile(
+      file,
+      (url) => setNewProductForm(prev => ({ ...prev, image: url })),
+      setIsUploadingImage
+    );
+    e.target.value = null;
   };
 
   const handleCreateMasterProduct = async (e) => {
@@ -367,14 +391,118 @@ export default function InventoryTab({
   const featuredCount = useMemo(() => safeInventory.filter(i => i.isFeatured).length, [safeInventory]);
   const outOfStockCount = useMemo(() => safeInventory.filter(i => !i.inStock).length, [safeInventory]);
 
-  // 🔫 HARDWARE BARCODE SCANNER (USB / BLUETOOTH HID GUN + SCAN-TO-LINK)
+  // 🔫 BARCODE SCANNER (USB/BLUETOOTH GUN + PHONE CAMERA + FULL-DB LOOKUP + SCAN-TO-LINK + SEND-TO-ADMIN)
   const [scannerListening, setScannerListening] = useState(true);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [isLookingUpBarcode, setIsLookingUpBarcode] = useState(false);
   const [barcodeInput, setBarcodeInput] = useState("");
   const [scanResult, setScanResult] = useState(null);
   const [scanPriceInput, setScanPriceInput] = useState("");
+  const [scanMrpInput, setScanMrpInput] = useState("");
   const [linkSearchQuery, setLinkSearchQuery] = useState("");
+  const [linkSearchResults, setLinkSearchResults] = useState([]);
+  const [isSearchingLinkCandidates, setIsSearchingLinkCandidates] = useState(false);
   const [selectedLinkProduct, setSelectedLinkProduct] = useState(null);
   const [isLinkingBarcode, setIsLinkingBarcode] = useState(false);
+
+  // 📩 SEND MISSING ITEM + BARCODE TO ADMIN
+  const initialAdminReqForm = {
+    name: "", brand: "", category: "", subCategory: "",
+    mrp: "", qnty: "", barcode: "", emoji: "", image: "", notes: ""
+  };
+  const [isAdminRequestOpen, setIsAdminRequestOpen] = useState(false);
+  const [adminReqForm, setAdminReqForm] = useState(initialAdminReqForm);
+  const [isSubmittingAdminReq, setIsSubmittingAdminReq] = useState(false);
+  const [isUploadingAdminReqImg, setIsUploadingAdminReqImg] = useState(false);
+  const [showMyRequests, setShowMyRequests] = useState(false);
+  const [myCatalogRequests, setMyCatalogRequests] = useState([]);
+  const [isLoadingMyRequests, setIsLoadingMyRequests] = useState(false);
+
+  const fetchMyCatalogRequests = useCallback(async () => {
+    if (!shopData?._id) return;
+    setIsLoadingMyRequests(true);
+    try {
+      const res = await shopFetch(shopData, `/shops/${shopData._id}/catalog-requests`);
+      if (res.ok) {
+        const data = await res.json();
+        setMyCatalogRequests(Array.isArray(data) ? data : []);
+      }
+    } catch {
+      /* ignore */
+    } finally {
+      setIsLoadingMyRequests(false);
+    }
+  }, [shopData]);
+
+  useEffect(() => {
+    if (showMyRequests) {
+      fetchMyCatalogRequests();
+    }
+  }, [showMyRequests, fetchMyCatalogRequests]);
+
+  const handleOpenSendToAdmin = (prefillBarcode = "") => {
+    setAdminReqForm({ ...initialAdminReqForm, barcode: String(prefillBarcode || "").trim() });
+    setIsAdminRequestOpen(true);
+  };
+
+  const handleSubmitAdminCatalogRequest = async (e) => {
+    e.preventDefault();
+    if (isSubmittingAdminReq) return;
+    if (!adminReqForm.name.trim()) {
+      return toast("Please enter product name", "error");
+    }
+    const mrpNum = Number(adminReqForm.mrp);
+    if (!Number.isFinite(mrpNum) || mrpNum <= 0) {
+      return toast("Please enter a valid MRP", "error");
+    }
+    setIsSubmittingAdminReq(true);
+    try {
+      const res = await shopFetch(shopData, `/shops/${shopData._id}/catalog-requests`, {
+        method: "POST",
+        body: JSON.stringify({
+          ...adminReqForm,
+          name: adminReqForm.name.trim(),
+          brand: adminReqForm.brand.trim(),
+          category: adminReqForm.category.trim(),
+          subCategory: adminReqForm.subCategory.trim(),
+          qnty: adminReqForm.qnty.trim(),
+          barcode: adminReqForm.barcode.trim(),
+          emoji: adminReqForm.emoji.trim(),
+          image: adminReqForm.image.trim(),
+          notes: adminReqForm.notes.trim(),
+          mrp: mrpNum,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data.existingProduct) {
+        toast(data.error || "Barcode already exists in Master Catalog!", "warn");
+        setScanPriceInput(String(data.existingProduct.mrp ?? ""));
+        setScanMrpInput(String(data.existingProduct.mrp ?? ""));
+        setScanResult({
+          status: 'in_catalog',
+          barcode: data.existingProduct.barcode || adminReqForm.barcode.trim(),
+          invItem: null,
+          masterItem: data.existingProduct,
+        });
+        setIsAdminRequestOpen(false);
+        return;
+      }
+      if (!res.ok) {
+        toast(data.error || "Failed to send request to Admin", "error");
+        return;
+      }
+      toast("📩 Sent to Admin! Once Admin approves, it will appear in the Master Catalog.");
+      setAdminReqForm(initialAdminReqForm);
+      setIsAdminRequestOpen(false);
+      setScanResult(null);
+      setBarcodeInput("");
+      if (showMyRequests) fetchMyCatalogRequests();
+    } catch {
+      toast("Network error while sending request", "error");
+    } finally {
+      setIsSubmittingAdminReq(false);
+    }
+  };
 
   const playScannerBeep = (isSuccess = true) => {
     try {
@@ -393,51 +521,68 @@ export default function InventoryTab({
     } catch { /* ignore */ }
   };
 
-  const handleBarcodeLookup = (rawCode) => {
+  const handleBarcodeLookup = async (rawCode) => {
     const code = String(rawCode || "").trim();
     if (!code) return;
+    if (code.length < 3) {
+      toast("Barcode must be at least 3 characters", "warn");
+      return;
+    }
     setBarcodeInput(code);
     setSelectedLinkProduct(null);
     setLinkSearchQuery("");
+    setLinkSearchResults([]);
+    setIsLookingUpBarcode(true);
 
-    const foundInShop = safeInventory.find(
-      i => String(i.product?.barcode || "").trim().toLowerCase() === code.toLowerCase()
-    );
-    if (foundInShop) {
-      playScannerBeep(true);
-      setScanPriceInput(String(foundInShop.sellingPrice ?? foundInShop.product?.mrp ?? ""));
-      setScanResult({
-        status: 'in_shop',
-        barcode: code,
-        invItem: foundInShop,
-        masterItem: foundInShop.product,
-      });
-      return;
+    try {
+      const res = await shopFetch(
+        shopData,
+        `/shops/${shopData._id}/barcode-lookup?code=${encodeURIComponent(code)}`
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || "Barcode lookup failed", "error");
+        setIsLookingUpBarcode(false);
+        return;
+      }
+
+      if (data.status === 'in_shop' && data.invItem) {
+        playScannerBeep(true);
+        const masterMrp = data.masterItem?.mrp ?? data.invItem?.product?.mrp ?? "";
+        setScanPriceInput(String(data.invItem.sellingPrice ?? masterMrp ?? ""));
+        setScanMrpInput(String(masterMrp));
+        setScanResult({
+          status: 'in_shop',
+          barcode: code,
+          invItem: data.invItem,
+          masterItem: data.masterItem || data.invItem.product,
+        });
+      } else if (data.status === 'in_catalog' && data.masterItem) {
+        playScannerBeep(true);
+        setScanPriceInput(String(data.masterItem.mrp ?? ""));
+        setScanMrpInput(String(data.masterItem.mrp ?? ""));
+        setScanResult({
+          status: 'in_catalog',
+          barcode: code,
+          invItem: null,
+          masterItem: data.masterItem,
+        });
+      } else {
+        playScannerBeep(false);
+        setScanPriceInput("");
+        setScanMrpInput("");
+        setScanResult({
+          status: 'unlinked',
+          barcode: code,
+          invItem: null,
+          masterItem: null,
+        });
+      }
+    } catch {
+      toast("Network error while checking barcode", "error");
+    } finally {
+      setIsLookingUpBarcode(false);
     }
-
-    const foundInCatalog = safeCatalog.find(
-      m => String(m?.barcode || "").trim().toLowerCase() === code.toLowerCase()
-    );
-    if (foundInCatalog) {
-      playScannerBeep(true);
-      setScanPriceInput(String(foundInCatalog.mrp ?? ""));
-      setScanResult({
-        status: 'in_catalog',
-        barcode: code,
-        invItem: null,
-        masterItem: foundInCatalog,
-      });
-      return;
-    }
-
-    playScannerBeep(false);
-    setScanPriceInput("");
-    setScanResult({
-      status: 'unlinked',
-      barcode: code,
-      invItem: null,
-      masterItem: null,
-    });
   };
 
   useEffect(() => {
@@ -473,23 +618,39 @@ export default function InventoryTab({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [shopData?.canUseBarcodeScanner, scannerListening, safeInventory, safeCatalog]);
+  }, [shopData?.canUseBarcodeScanner, scannerListening, shopData?._id]);
 
-  const linkCandidates = useMemo(() => {
-    const q = linkSearchQuery.trim().toLowerCase();
-    if (q.length < 2) return [];
-    const tokens = q.split(/\s+/).filter(Boolean);
-    const out = [];
-    for (const m of safeCatalog) {
-      if (!m || !m.name) continue;
-      const hay = `${m.name || ''} ${m.brand || ''} ${m.qnty || ''} ${m.category || ''}`.toLowerCase();
-      if (tokens.every(t => hay.includes(t))) {
-        out.push(m);
-        if (out.length >= 12) break;
-      }
+  // Search full Master Catalog DB when linking an unrecognized barcode
+  useEffect(() => {
+    if (scanResult?.status !== 'unlinked' || selectedLinkProduct) return;
+    const q = linkSearchQuery.trim();
+    if (q.length < 2) {
+      setLinkSearchResults([]);
+      setIsSearchingLinkCandidates(false);
+      return;
     }
-    return out;
-  }, [linkSearchQuery, safeCatalog]);
+
+    let cancelled = false;
+    setIsSearchingLinkCandidates(true);
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch(`${BASE_URL}/master-products?q=${encodeURIComponent(q)}&limit=24`);
+        if (!res.ok) throw new Error('Search failed');
+        const data = await res.json();
+        const items = Array.isArray(data) ? data : (data?.items || []);
+        if (!cancelled) setLinkSearchResults(items);
+      } catch {
+        if (!cancelled) setLinkSearchResults([]);
+      } finally {
+        if (!cancelled) setIsSearchingLinkCandidates(false);
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [linkSearchQuery, scanResult?.status, selectedLinkProduct]);
 
   const handleLinkBarcodeAndAdd = async () => {
     if (!scanResult?.barcode || !selectedLinkProduct?._id) return;
@@ -500,6 +661,16 @@ export default function InventoryTab({
     }
     setIsLinkingBarcode(true);
     try {
+      if (
+        canEditMrp &&
+        handleGlobalMrpUpdate &&
+        scanMrpInput !== "" &&
+        Number(scanMrpInput) > 0 &&
+        Number(scanMrpInput) !== Number(selectedLinkProduct.mrp)
+      ) {
+        await handleGlobalMrpUpdate(selectedLinkProduct._id, Number(scanMrpInput));
+      }
+
       const res = await shopFetch(shopData, `/shops/${shopData._id}/barcode-link`, {
         method: "POST",
         body: JSON.stringify({
@@ -678,22 +849,29 @@ export default function InventoryTab({
       </div>
 
       {/* ========================================= */}
-      {/* 🔫 HARDWARE BARCODE SCANNER & SCAN-TO-LINK */}
+      {/* 🔫 BARCODE SCANNER (GUN + CAMERA + FULL DB + SCAN-TO-LINK) */}
       {shopData?.canUseBarcodeScanner && (
         <div style={{ marginBottom: '22px', padding: '16px', backgroundColor: '#eff6ff', borderRadius: '16px', border: '1.5px solid #93c5fd', boxShadow: '0 4px 12px rgba(37, 99, 235, 0.08)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '12px' }}>
             <div>
-              <h4 style={{ margin: 0, color: '#1e3a8a', fontSize: '1.05rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span>🔫 Hardware Barcode Scanner</span>
+              <h4 style={{ margin: 0, color: '#1e3a8a', fontSize: '1.05rem', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span>🔫 Barcode Scanner</span>
                 <span style={{ fontSize: '0.7rem', padding: '2px 8px', borderRadius: '999px', backgroundColor: scannerListening ? '#dcfce7' : '#f1f5f9', color: scannerListening ? '#15803d' : '#64748b', border: scannerListening ? '1px solid #86efac' : '1px solid #cbd5e1' }}>
                   {scannerListening ? '🟢 USB/Bluetooth Gun Ready' : '⏸️ Gun Paused'}
                 </span>
               </h4>
               <div style={{ fontSize: '0.78rem', color: '#3b82f6', fontWeight: 600, marginTop: '3px' }}>
-                Pull trigger on your barcode scanner gun anywhere on this screen, or type a barcode below & press Enter.
+                Scan with your phone camera, pull trigger on your barcode gun, or enter a barcode to check the entire database.
               </div>
             </div>
-            <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setIsCameraOpen(true)}
+                style={{ padding: '7px 12px', borderRadius: '8px', border: 'none', backgroundColor: '#0284c7', color: '#fff', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer', boxShadow: '0 2px 6px rgba(2,132,199,0.25)' }}
+              >
+                📷 Phone Camera Scan
+              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -717,10 +895,10 @@ export default function InventoryTab({
             </div>
           </div>
 
-          <div style={{ display: 'flex', gap: '8px' }}>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
             <input
               type="text"
-              placeholder="Scan with USB/Bluetooth gun or type barcode (e.g. 8901058851250) & press Enter..."
+              placeholder="Scan with gun / camera or type barcode (e.g. 8901058851250) & press Enter..."
               value={barcodeInput}
               onChange={(e) => setBarcodeInput(e.target.value)}
               onKeyDown={(e) => {
@@ -729,20 +907,21 @@ export default function InventoryTab({
                   handleBarcodeLookup(barcodeInput);
                 }
               }}
-              style={{ ...searchInputStyle, flex: 1, marginBottom: 0, border: '1.5px solid #60a5fa' }}
+              style={{ ...searchInputStyle, flex: 1, minWidth: '180px', marginBottom: 0, border: '1.5px solid #60a5fa' }}
             />
             <button
               type="button"
+              disabled={isLookingUpBarcode}
               onClick={() => handleBarcodeLookup(barcodeInput)}
-              style={{ padding: '0 16px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '10px', fontWeight: 800, fontSize: '0.88rem', cursor: 'pointer', flexShrink: 0 }}
+              style={{ padding: '10px 16px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '10px', fontWeight: 800, fontSize: '0.88rem', cursor: isLookingUpBarcode ? 'wait' : 'pointer', flexShrink: 0 }}
             >
-              🔍 Scan / Lookup
+              {isLookingUpBarcode ? '⏳ Checking DB...' : '🔍 Scan / Lookup'}
             </button>
             {(barcodeInput || scanResult) && (
               <button
                 type="button"
-                onClick={() => { setBarcodeInput(''); setScanResult(null); setSelectedLinkProduct(null); setLinkSearchQuery(''); }}
-                style={{ padding: '0 12px', backgroundColor: '#fff', color: '#64748b', border: '1px solid #cbd5e1', borderRadius: '10px', fontWeight: 800, cursor: 'pointer' }}
+                onClick={() => { setBarcodeInput(''); setScanResult(null); setSelectedLinkProduct(null); setLinkSearchQuery(''); setLinkSearchResults([]); }}
+                style={{ padding: '10px 12px', backgroundColor: '#fff', color: '#64748b', border: '1px solid #cbd5e1', borderRadius: '10px', fontWeight: 800, cursor: 'pointer' }}
               >
                 ✕
               </button>
@@ -767,16 +946,30 @@ export default function InventoryTab({
                 </div>
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {canEditMrp && handleGlobalMrpUpdate && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <span style={{ fontWeight: 800, color: '#92400e', fontSize: '0.85rem' }}>MRP ₹</span>
+                    <input
+                      type="number"
+                      value={scanMrpInput}
+                      onChange={(e) => setScanMrpInput(e.target.value)}
+                      style={{ width: '74px', padding: '8px', borderRadius: '8px', border: '2px solid #f59e0b', fontWeight: 800, fontSize: '0.9rem' }}
+                      title="Edit global Master Catalog MRP"
+                    />
+                  </div>
+                )}
                 <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                   <span style={{ fontWeight: 800, color: '#0f172a' }}>Selling ₹</span>
                   <input
                     type="number"
                     value={scanPriceInput}
                     onChange={(e) => setScanPriceInput(e.target.value)}
-                    onKeyDown={(e) => {
+                    onKeyDown={async (e) => {
                       if (e.key === 'Enter') {
-                        handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput, scanResult.invItem.inStock);
-                        toast(`Updated "${scanResult.masterItem.name}" to ₹${scanPriceInput}!`);
+                        if (canEditMrp && handleGlobalMrpUpdate && scanMrpInput !== "" && Number(scanMrpInput) !== Number(scanResult.masterItem?.mrp)) {
+                          await handleGlobalMrpUpdate(scanResult.masterItem._id, scanMrpInput);
+                        }
+                        await handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput, scanResult.invItem.inStock);
                         setScanResult(null);
                         setBarcodeInput('');
                       }
@@ -787,21 +980,23 @@ export default function InventoryTab({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput, scanResult.invItem.inStock);
-                    toast(`Updated "${scanResult.masterItem.name}" to ₹${scanPriceInput}!`);
+                  onClick={async () => {
+                    if (canEditMrp && handleGlobalMrpUpdate && scanMrpInput !== "" && Number(scanMrpInput) !== Number(scanResult.masterItem?.mrp)) {
+                      await handleGlobalMrpUpdate(scanResult.masterItem._id, scanMrpInput);
+                    }
+                    await handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput, scanResult.invItem.inStock);
                     setScanResult(null);
                     setBarcodeInput('');
                   }}
                   style={{ padding: '9px 14px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
                 >
-                  💾 Save Price
+                  💾 Save
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     const nextStock = !scanResult.invItem.inStock;
-                    handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput || scanResult.invItem.sellingPrice, nextStock);
+                    await handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput || scanResult.invItem.sellingPrice, nextStock);
                     setScanResult(null);
                     setBarcodeInput('');
                   }}
@@ -830,16 +1025,31 @@ export default function InventoryTab({
                   </div>
                 </div>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                {canEditMrp && handleGlobalMrpUpdate && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                    <span style={{ fontWeight: 800, color: '#92400e', fontSize: '0.85rem' }}>MRP ₹</span>
+                    <input
+                      type="number"
+                      value={scanMrpInput}
+                      onChange={(e) => setScanMrpInput(e.target.value)}
+                      style={{ width: '74px', padding: '8px', borderRadius: '8px', border: '2px solid #f59e0b', fontWeight: 800, fontSize: '0.9rem' }}
+                      title="Edit global Master Catalog MRP"
+                    />
+                  </div>
+                )}
                 <span style={{ fontWeight: 800, color: '#0f172a' }}>Selling ₹</span>
                 <input
                   type="number"
                   value={scanPriceInput}
                   onChange={(e) => setScanPriceInput(e.target.value)}
-                  onKeyDown={(e) => {
+                  onKeyDown={async (e) => {
                     if (e.key === 'Enter') {
-                      handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput || scanResult.masterItem.mrp, true);
-                      toast(`Added "${scanResult.masterItem.name}" to your store!`);
+                      if (canEditMrp && handleGlobalMrpUpdate && scanMrpInput !== "" && Number(scanMrpInput) !== Number(scanResult.masterItem?.mrp)) {
+                        await handleGlobalMrpUpdate(scanResult.masterItem._id, scanMrpInput);
+                      }
+                      await handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput || scanMrpInput || scanResult.masterItem.mrp, true);
+                      if (onInventoryRefresh) await onInventoryRefresh();
                       setScanResult(null);
                       setBarcodeInput('');
                     }
@@ -849,9 +1059,12 @@ export default function InventoryTab({
                 />
                 <button
                   type="button"
-                  onClick={() => {
-                    handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput || scanResult.masterItem.mrp, true);
-                    toast(`Added "${scanResult.masterItem.name}" to your store!`);
+                  onClick={async () => {
+                    if (canEditMrp && handleGlobalMrpUpdate && scanMrpInput !== "" && Number(scanMrpInput) !== Number(scanResult.masterItem?.mrp)) {
+                      await handleGlobalMrpUpdate(scanResult.masterItem._id, scanMrpInput);
+                    }
+                    await handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput || scanMrpInput || scanResult.masterItem.mrp, true);
+                    if (onInventoryRefresh) await onInventoryRefresh();
                     setScanResult(null);
                     setBarcodeInput('');
                   }}
@@ -863,51 +1076,83 @@ export default function InventoryTab({
             </div>
           )}
 
-          {/* 🔗 CASE 3: BARCODE NOT RECOGNIZED YET -> SCAN-TO-LINK WORKFLOW */}
+          {/* 🔗 CASE 3: BARCODE NOT RECOGNIZED YET -> LINK EXISTING OR SEND TO ADMIN */}
           {scanResult?.status === 'unlinked' && (
             <div style={{ marginTop: '12px', backgroundColor: '#fffbeb', borderRadius: '12px', padding: '14px', border: '2px solid #f59e0b' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
                 <div>
                   <div style={{ fontWeight: 900, color: '#92400e', fontSize: '0.92rem' }}>
-                    🔗 Barcode "{scanResult.barcode}" is not linked to any item yet
+                    🔗 Barcode "{scanResult.barcode}" was not found in the database
                   </div>
                   <div style={{ fontSize: '0.78rem', color: '#b45309', fontWeight: 600 }}>
-                    Search the product below once to permanently link this barcode for future scans!
+                    Search an existing Master Catalog item to link this barcode, or send the new item details + barcode to Admin.
                   </div>
                 </div>
-                {shopData?.canAddMasterProducts && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setIsCreatingProduct(true);
-                      setNewProductForm(prev => ({ ...prev, barcode: scanResult.barcode }));
-                      setScanResult(null);
-                    }}
-                    style={{ padding: '6px 12px', backgroundColor: '#a21caf', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
-                  >
-                    ✨ Or Create Brand-New Product with Barcode
-                  </button>
-                )}
+                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                  {canRequestCatalog && (
+                    <button
+                      type="button"
+                      onClick={() => handleOpenSendToAdmin(scanResult.barcode)}
+                      style={{ padding: '7px 12px', backgroundColor: '#0f766e', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+                    >
+                      📩 Send Item + Barcode to Admin
+                    </button>
+                  )}
+                  {shopData?.canAddMasterProducts && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsCreatingProduct(true);
+                        setNewProductForm(prev => ({ ...prev, barcode: scanResult.barcode }));
+                        setScanResult(null);
+                      }}
+                      style={{ padding: '7px 12px', backgroundColor: '#a21caf', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+                    >
+                      ✨ Create Directly in Catalog
+                    </button>
+                  )}
+                </div>
               </div>
 
               {!selectedLinkProduct ? (
                 <>
                   <input
                     type="text"
-                    placeholder="Type product name to link barcode (e.g. Maggi, Parle G, Surf Excel)..."
+                    placeholder="Search entire Master Catalog by name/brand to link barcode (e.g. Maggi, Parle G)..."
                     value={linkSearchQuery}
                     onChange={(e) => setLinkSearchQuery(e.target.value)}
                     style={{ ...searchInputStyle, marginBottom: '8px', border: '1.5px solid #f59e0b' }}
                     autoFocus
                   />
-                  {linkCandidates.length > 0 && (
-                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '8px', maxHeight: '210px', overflowY: 'auto' }}>
-                      {linkCandidates.map(cand => (
+                  {isSearchingLinkCandidates ? (
+                    <div style={{ fontSize: '0.8rem', color: '#92400e', fontWeight: 700, padding: '6px 0' }}>
+                      ⏳ Searching entire catalog...
+                    </div>
+                  ) : linkSearchQuery.trim().length >= 2 && linkSearchResults.length === 0 ? (
+                    <div style={{ fontSize: '0.8rem', color: '#92400e', fontWeight: 700, padding: '8px', backgroundColor: '#fef3c7', borderRadius: '8px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                      <span>No matching product found in Master Catalog for "{linkSearchQuery}".</span>
+                      {canRequestCatalog && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAdminReqForm({ ...initialAdminReqForm, name: linkSearchQuery.trim(), barcode: scanResult.barcode });
+                            setIsAdminRequestOpen(true);
+                          }}
+                          style={{ padding: '6px 12px', backgroundColor: '#0f766e', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+                        >
+                          📩 Send "{linkSearchQuery.trim()}" to Admin
+                        </button>
+                      )}
+                    </div>
+                  ) : linkSearchResults.length > 0 && (
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(210px, 1fr))', gap: '8px', maxHeight: '220px', overflowY: 'auto' }}>
+                      {linkSearchResults.map(cand => (
                         <div
                           key={cand._id}
                           onClick={() => {
                             setSelectedLinkProduct(cand);
                             setScanPriceInput(String(cand.mrp || ''));
+                            setScanMrpInput(String(cand.mrp || ''));
                           }}
                           style={{ backgroundColor: '#fff', padding: '8px 10px', borderRadius: '8px', border: '1px solid #fde68a', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}
                         >
@@ -928,9 +1173,20 @@ export default function InventoryTab({
                   <div>
                     <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#d97706' }}>LINKING BARCODE {scanResult.barcode} TO:</div>
                     <div style={{ fontWeight: 800, color: '#0f172a', fontSize: '0.95rem' }}>{selectedLinkProduct.name} ({selectedLinkProduct.qnty})</div>
-                    <div style={{ fontSize: '0.76rem', color: '#64748b' }}>MRP: ₹{selectedLinkProduct.mrp}</div>
+                    <div style={{ fontSize: '0.76rem', color: '#64748b' }}>Current Catalog MRP: ₹{selectedLinkProduct.mrp}</div>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    {canEditMrp && handleGlobalMrpUpdate && (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                        <span style={{ fontWeight: 800, color: '#92400e', fontSize: '0.85rem' }}>MRP ₹</span>
+                        <input
+                          type="number"
+                          value={scanMrpInput}
+                          onChange={(e) => setScanMrpInput(e.target.value)}
+                          style={{ width: '74px', padding: '8px', borderRadius: '8px', border: '2px solid #f59e0b', fontWeight: 800 }}
+                        />
+                      </div>
+                    )}
                     <span style={{ fontWeight: 800, color: '#0f172a' }}>Selling ₹</span>
                     <input
                       type="number"
@@ -956,6 +1212,154 @@ export default function InventoryTab({
                       Change
                     </button>
                   </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 📩 SEND MISSING ITEM + BARCODE TO ADMIN SECTION */}
+      {canRequestCatalog && (
+        <div style={{ marginBottom: '22px', padding: '15px', backgroundColor: '#f0fdfa', borderRadius: '16px', border: '1.5px solid #99f6e4' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+            <div>
+              <h4 style={{ margin: 0, color: '#0f766e', fontSize: '1.02rem', fontWeight: 900 }}>
+                📩 Item Not in Catalog? Send to Admin
+              </h4>
+              <div style={{ fontSize: '0.78rem', color: '#115e59', fontWeight: 600, marginTop: '2px' }}>
+                Submit missing item details &amp; barcode so Admin can add it to the Master Catalog.
+              </div>
+            </div>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={() => setShowMyRequests(prev => !prev)}
+                style={{ backgroundColor: '#fff', color: '#0f766e', padding: '7px 12px', borderRadius: '8px', border: '1px solid #5eead4', fontWeight: 800, fontSize: '0.8rem', cursor: 'pointer' }}
+              >
+                {showMyRequests ? 'Hide My Requests' : '📋 My Sent Requests'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (isAdminRequestOpen) {
+                    setIsAdminRequestOpen(false);
+                  } else {
+                    handleOpenSendToAdmin(barcodeInput);
+                  }
+                }}
+                style={{ backgroundColor: '#0f766e', color: '#fff', padding: '7px 14px', borderRadius: '8px', border: 'none', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer' }}
+              >
+                {isAdminRequestOpen ? '✕ Cancel' : '+ Send New Item to Admin'}
+              </button>
+            </div>
+          </div>
+
+          {isAdminRequestOpen && (
+            <form onSubmit={handleSubmitAdminCatalogRequest} style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '10px', backgroundColor: '#fff', padding: '14px', borderRadius: '12px', border: '1px solid #ccfbf1' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '10px' }}>
+                <input required type="text" placeholder="Product Name *" value={adminReqForm.name} onChange={e => setAdminReqForm({ ...adminReqForm, name: e.target.value })} style={searchInputStyle} />
+                <input type="text" placeholder="Brand (e.g. Britannia)" value={adminReqForm.brand} onChange={e => setAdminReqForm({ ...adminReqForm, brand: e.target.value })} style={searchInputStyle} />
+                <select value={adminReqForm.category} onChange={e => setAdminReqForm({ ...adminReqForm, category: e.target.value })} style={searchInputStyle}>
+                  <option value="">Select Category</option>
+                  {REQUEST_CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}
+                </select>
+                <input required type="number" step="any" min="0.01" placeholder="MRP (₹) *" value={adminReqForm.mrp} onChange={e => setAdminReqForm({ ...adminReqForm, mrp: e.target.value })} style={searchInputStyle} />
+                <input type="text" placeholder="Pack Size (e.g. 100g, 1L)" value={adminReqForm.qnty} onChange={e => setAdminReqForm({ ...adminReqForm, qnty: e.target.value })} style={searchInputStyle} />
+                <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                  <input type="text" placeholder="Barcode (Optional)" value={adminReqForm.barcode} onChange={e => setAdminReqForm({ ...adminReqForm, barcode: e.target.value })} style={{ ...searchInputStyle, flex: 1, marginBottom: 0 }} />
+                </div>
+                <input type="text" placeholder="Emoji (e.g. 🍪)" value={adminReqForm.emoji} onChange={e => setAdminReqForm({ ...adminReqForm, emoji: e.target.value })} style={searchInputStyle} />
+                <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>
+                  <input type="text" placeholder="Image URL (Optional)" value={adminReqForm.image} onChange={e => setAdminReqForm({ ...adminReqForm, image: e.target.value })} style={{ ...searchInputStyle, flex: 1, marginBottom: 0 }} />
+                  <label style={{ cursor: isUploadingAdminReqImg ? 'wait' : 'pointer', padding: '12px 10px', backgroundColor: '#14b8a6', color: 'white', borderRadius: '8px', fontSize: '0.8rem', fontWeight: 'bold', whiteSpace: 'nowrap', display: 'flex', alignItems: 'center' }}>
+                    {isUploadingAdminReqImg ? '⏳' : '📁 Photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        if (!file) return;
+                        await uploadProductImageFile(
+                          file,
+                          (url) => setAdminReqForm(prev => ({ ...prev, image: url })),
+                          setIsUploadingAdminReqImg
+                        );
+                        e.target.value = null;
+                      }}
+                      style={{ display: 'none' }}
+                      disabled={isUploadingAdminReqImg}
+                    />
+                  </label>
+                </div>
+              </div>
+              <input
+                type="text"
+                placeholder="Notes for Admin (optional, e.g. pack color / flavor)"
+                value={adminReqForm.notes}
+                onChange={e => setAdminReqForm({ ...adminReqForm, notes: e.target.value })}
+                style={searchInputStyle}
+              />
+              <button
+                type="submit"
+                disabled={isSubmittingAdminReq}
+                style={{ padding: '12px', backgroundColor: isSubmittingAdminReq ? '#94a3b8' : '#0f766e', color: 'white', border: 'none', borderRadius: '8px', fontWeight: '800', cursor: isSubmittingAdminReq ? 'wait' : 'pointer' }}
+              >
+                {isSubmittingAdminReq ? '⏳ Sending to Admin...' : '📩 Send Item & Barcode to Admin'}
+              </button>
+            </form>
+          )}
+
+          {showMyRequests && (
+            <div style={{ marginTop: '12px', backgroundColor: '#fff', padding: '12px', borderRadius: '12px', border: '1px solid #ccfbf1' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                <span style={{ fontWeight: 800, fontSize: '0.85rem', color: '#0f172a' }}>
+                  My Sent Catalog Requests ({myCatalogRequests.length})
+                </span>
+                <button
+                  type="button"
+                  onClick={fetchMyCatalogRequests}
+                  style={{ background: 'none', border: 'none', color: '#0f766e', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+                >
+                  🔄 Refresh
+                </button>
+              </div>
+              {isLoadingMyRequests ? (
+                <div style={{ fontSize: '0.82rem', color: '#64748b' }}>Loading your requests...</div>
+              ) : myCatalogRequests.length === 0 ? (
+                <div style={{ fontSize: '0.82rem', color: '#64748b' }}>You have not sent any item requests yet.</div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '240px', overflowY: 'auto' }}>
+                  {myCatalogRequests.map(req => (
+                    <div key={req._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', padding: '8px 10px', borderRadius: '8px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', flexWrap: 'wrap' }}>
+                      <div>
+                        <div style={{ fontWeight: 800, fontSize: '0.85rem', color: '#0f172a' }}>
+                          {req.name} {req.qnty ? `(${req.qnty})` : ''} • MRP ₹{req.mrp}
+                        </div>
+                        <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                          {req.brand ? `${req.brand} • ` : ''}
+                          {req.barcode ? `Barcode: ${req.barcode}` : 'No barcode'}
+                        </div>
+                        {req.status === 'Rejected' && req.rejectionReason && (
+                          <div style={{ fontSize: '0.74rem', color: '#dc2626', fontWeight: 700, marginTop: '2px' }}>
+                            Reason: {req.rejectionReason}
+                          </div>
+                        )}
+                      </div>
+                      <span
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: '6px',
+                          fontSize: '0.74rem',
+                          fontWeight: 800,
+                          backgroundColor: req.status === 'Approved' ? '#dcfce7' : req.status === 'Rejected' ? '#fee2e2' : '#fef3c7',
+                          color: req.status === 'Approved' ? '#166534' : req.status === 'Rejected' ? '#b91c1c' : '#92400e',
+                        }}
+                      >
+                        {req.status}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
@@ -1466,6 +1870,62 @@ export default function InventoryTab({
                       <span style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600' }}>
                         {item.product.qnty} • MRP ₹{item.product.mrp}
                       </span>
+                      {canEditMrp && handleGlobalMrpUpdate && (
+                        editingMrpId === item.product._id ? (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <input
+                              type="number"
+                              step="any"
+                              min="1"
+                              value={tempMrp}
+                              onChange={e => setTempMrp(e.target.value)}
+                              style={{ width: '64px', padding: '3px 6px', borderRadius: '6px', border: '1.5px solid #f59e0b', fontSize: '0.76rem', fontWeight: '800' }}
+                              autoFocus
+                            />
+                            <button
+                              type="button"
+                              disabled={isSavingMrp}
+                              onClick={async () => {
+                                setIsSavingMrp(true);
+                                const ok = await handleGlobalMrpUpdate(item.product._id, tempMrp);
+                                setIsSavingMrp(false);
+                                if (ok) setEditingMrpId(null);
+                              }}
+                              style={{ padding: '3px 8px', backgroundColor: '#d97706', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '0.72rem', fontWeight: '800', cursor: 'pointer' }}
+                            >
+                              {isSavingMrp ? '...' : 'Save MRP'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingMrpId(null)}
+                              style={{ padding: '3px 6px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '6px', fontSize: '0.72rem', cursor: 'pointer' }}
+                            >
+                              ✕
+                            </button>
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingMrpId(item.product._id);
+                              setTempMrp(String(item.product.mrp ?? ''));
+                            }}
+                            style={{
+                              background: '#fffbeb',
+                              border: '1px solid #fde68a',
+                              color: '#b45309',
+                              fontSize: '0.72rem',
+                              cursor: 'pointer',
+                              fontWeight: '800',
+                              padding: '2px 8px',
+                              borderRadius: '6px',
+                            }}
+                            title="Update global Master Catalog MRP (for old/new MRP stock)"
+                          >
+                            🏷️ Edit MRP
+                          </button>
+                        )
+                      )}
                       <button
                         type="button"
                         onClick={() => handleOpenVariantModal(item.product)}
@@ -1810,6 +2270,12 @@ export default function InventoryTab({
           </div>
         </div>
       )}
+
+      <CameraBarcodeModal
+        open={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        onDetected={(code) => handleBarcodeLookup(code)}
+      />
     </div>
   );
 }

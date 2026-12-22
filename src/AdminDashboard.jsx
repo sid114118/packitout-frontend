@@ -3,6 +3,7 @@ import { useToast } from './ui/DialogProvider.jsx';
 import { adminFetch, clearAdminToken } from './utils/api.js';
 import ProductsTab from './components/AdminDashboard/ProductsTab';
 import ShopsTab from './components/AdminDashboard/ShopsTab';
+import ShopPermissionsTab from './components/AdminDashboard/ShopPermissionsTab';
 import UsersTab from './components/AdminDashboard/UsersTab';
 import GlobalOrdersTab from './components/AdminDashboard/GlobalOrdersTab';
 import LiveOpsTab from './components/AdminDashboard/LiveOpsTab';
@@ -41,6 +42,7 @@ export default function AdminDashboard({ onExit }) {
     name: "", phone: "", password: "", pincode: "",
     ownerName: "", fullAddress: "", operatingHours: "", shopImage: "",
     fssai: "", gst: "", panNumber: "", inventoryMode: "manual", canAddMasterProducts: false, canUseBarcodeScanner: false, canUseCounterPos: false,
+    canUseCombos: true, canRequestCatalogItems: true, canEditMrp: true,
     coinsRedeemEnabled: true, coinsEarnEnabled: true,
     deliveryEnabledByAdmin: false, deliveryActive: false, deliveryMinOrder: 0, deliveryFee: 0, deliveryMaxDistanceKm: 3, deliveryEstimatedMins: 30
   };
@@ -93,7 +95,7 @@ export default function AdminDashboard({ onExit }) {
       if (activeTab === "products") {
         result = await safeArray(await fetch(`${BASE_URL}/master-products`));
         if (!cancelled) setProducts(result);
-      } else if (activeTab === "shops") {
+      } else if (activeTab === "shops" || activeTab === "permissions") {
         // GET /shops is admin-gated (used to leak phone/upi/fssai/gst/pan to
         // every unauthenticated visitor). Send the admin token.
         result = await safeArray(await adminFetch(`/shops`));
@@ -239,6 +241,7 @@ export default function AdminDashboard({ onExit }) {
       ownerName: shop.ownerName || "", fullAddress: shop.fullAddress || "", operatingHours: shop.operatingHours || "", 
       shopImage: shop.shopImage || "", fssai: shop.fssai || "", gst: shop.gst || "", panNumber: shop.panNumber || "", 
       inventoryMode: shop.inventoryMode || "manual", canAddMasterProducts: shop.canAddMasterProducts || false, canUseBarcodeScanner: shop.canUseBarcodeScanner || false, canUseCounterPos: shop.canUseCounterPos || false,
+      canUseCombos: shop.canUseCombos !== false, canRequestCatalogItems: shop.canRequestCatalogItems !== false, canEditMrp: shop.canEditMrp !== false,
       coinsRedeemEnabled: shop.coinsRedeemEnabled !== false, coinsEarnEnabled: shop.coinsEarnEnabled !== false,
       deliveryEnabledByAdmin: shop.deliveryEnabledByAdmin || false, deliveryActive: shop.deliveryActive || false,
       deliveryMinOrder: shop.deliveryMinOrder || 0, deliveryFee: shop.deliveryFee || 0,
@@ -264,6 +267,7 @@ export default function AdminDashboard({ onExit }) {
       <div style={{ backgroundColor: '#1e293b', borderBottom: '1px solid #334155', position: 'sticky', top: '50px', zIndex: 15, padding: '10px 20px', display: 'flex', gap: '8px', overflowX: 'auto', whiteSpace: 'nowrap' }}>
         <button onClick={() => setActiveTab("products")} style={tabButtonStyle(activeTab === "products")}>📦 Catalog</button>
         <button onClick={() => setActiveTab("shops")} style={tabButtonStyle(activeTab === "shops")}>🏪 Shops</button>
+        <button onClick={() => setActiveTab("permissions")} style={tabButtonStyle(activeTab === "permissions")}>🔐 Permissions</button>
         <button onClick={() => setActiveTab("users")} style={tabButtonStyle(activeTab === "users")}>👤 Users</button>
         <button onClick={() => setActiveTab("orders")} style={tabButtonStyle(activeTab === "orders")}>🛒 Orders</button>
         <button onClick={() => setActiveTab("liveops")} style={tabButtonStyle(activeTab === "liveops")}>🛡️ Live Ops</button>
@@ -285,6 +289,8 @@ export default function AdminDashboard({ onExit }) {
 
             {activeTab === "shops" && <ShopsTab shops={shops} shopForm={shopForm} setShopForm={setShopForm} handleShopSubmit={handleShopSubmit} isSavingShop={isSavingShop} editingShopId={editingShopId} startEditingShop={startEditingShop} cancelEditShop={cancelEditShop} onShopsChanged={fetchData} />}
 
+            {activeTab === "permissions" && <ShopPermissionsTab shops={shops} onShopsChanged={fetchData} />}
+
             {activeTab === "users" && <UsersTab users={users} onUsersChanged={fetchData} />}
             
             {/* 🌟 NEW: Render the Orders and Master POS components */}
@@ -296,7 +302,7 @@ export default function AdminDashboard({ onExit }) {
 
             {activeTab === "complaints" && <ComplaintsTab />}
 
-            {activeTab === "requests" && <AdminRequestsTab />}
+            {activeTab === "requests" && <AdminRequestsTab CATEGORIES={CATEGORIES} />}
             {activeTab === "campaigns" && <CampaignsTab adminToken={localStorage.getItem("packitout_admin_token")} />}
             {activeTab === "missed" && <MissedSearchesTab />}
 
