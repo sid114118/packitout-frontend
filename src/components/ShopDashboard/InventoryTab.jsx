@@ -828,7 +828,19 @@ export default function InventoryTab({
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
+      if (res.status === 409 && data.existingProduct) {
+        toast(data.error || "Barcode already belongs to another product!", "warn");
+        setScanPriceInput(String(data.existingProduct.mrp ?? ""));
+        setScanMrpInput(String(data.existingProduct.mrp ?? ""));
+        setScanResult({
+          status: 'in_catalog',
+          barcode: data.existingProduct.barcode || scanResult.barcode,
+          invItem: null,
+          masterItem: data.existingProduct,
+        });
+        setSelectedLinkProduct(null);
+        setLinkSearchQuery("");
+      } else if (!res.ok) {
         toast(data.error || "Failed to link barcode", "error");
       } else {
         toast(`🔗 Linked barcode ${scanResult.barcode} to "${selectedLinkProduct.name}" & added to store at ₹${priceNum}!`);
