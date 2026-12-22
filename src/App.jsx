@@ -166,6 +166,10 @@ export default function App() {
     } catch { return null; }
   });
 
+  const loggedInUserRef = useRef(loggedInUser);
+  loggedInUserRef.current = loggedInUser;
+  const qrSwitchInFlightRef = useRef(false);
+
   const [guestShopRevision, setGuestShopRevision] = useState(0);
 
   useEffect(() => {
@@ -240,6 +244,8 @@ export default function App() {
   };
 
   const [cart, setCart] = useState(() => loadCartFor(loggedInUser?._id));
+  const cartRef = useRef(cart);
+  cartRef.current = cart;
 
   // OneSignal SDK is ~200KB and was blocking first paint. Defer it to idle so
   // the feed renders first; the push permission prompt then slides in.
@@ -341,25 +347,67 @@ export default function App() {
       const hash = window.location.hash;
       
       // 🌟 MAGIC QR CODE ROUTE! 🌟
-      // Example: https://app.packitout.com/#/s/12345abcd?pin=110001
+      // Example: https://zeepzy.in/#/s/12345abcd?pin=110001
       if (hash.startsWith("#/s/")) {
         const [pathPart, queryPart] = hash.replace("#/s/", "").split("?");
-        const shopId = pathPart;
-        
+        const shopId = (pathPart || "").trim();
+
         if (shopId) {
+          const activeUser = loggedInUserRef.current;
+          const prevUserShop = activeUser?.primaryShop;
+          const prevShopId = (typeof prevUserShop === 'object' ? prevUserShop?._id : prevUserShop)
+            || localStorage.getItem("packitout_guest_shop_id")
+            || "";
+          const isDifferentShop = Boolean(prevShopId && String(prevShopId) !== String(shopId));
+
+          const params = queryPart ? new URLSearchParams(queryPart) : null;
+          const pin = params?.get("pin") || "";
+
+          if (isDifferentShop) {
+            try { localStorage.removeItem("packitout_guest_shop_name"); } catch {}
+            if (!pin) {
+              try { localStorage.removeItem("packitout_guest_pincode"); } catch {}
+            }
+          }
+
           localStorage.setItem("packitout_guest_shop_id", shopId);
-          
-          if (queryPart) {
-            const params = new URLSearchParams(queryPart);
-            const pin = params.get("pin");
-            if (pin) localStorage.setItem("packitout_guest_pincode", pin);
-          }
-          
-          if (loggedInUser) {
-            handleSetPrimaryShop(shopId);
-          }
+          if (pin) localStorage.setItem("packitout_guest_pincode", pin);
+
+          setSelectedCategory(null);
+          setSelectedBrand(null);
+          setIsSearchOpen(false);
+          setViewingShop(null);
+
           window.history.replaceState(null, "", window.location.pathname + "#");
           setCurrentView(isShopApp ? "shop" : "customer");
+
+          if (activeUser) {
+            qrSwitchInFlightRef.current = true;
+            handleSetPrimaryShopRef.current(shopId, { fromQr: true })
+              .finally(() => { qrSwitchInFlightRef.current = false; });
+          } else {
+            setGuestShopRevision(r => r + 1);
+            window.dispatchEvent(new CustomEvent('PACKITOUT_SHOP_CHANGED', {
+              detail: { shopId, pincode: pin || localStorage.getItem("packitout_guest_pincode") || "" }
+            }));
+          }
+
+          const currentCart = (cartRef.current || []).filter(Boolean);
+          const cartShopId = currentCart.length > 0 ? currentCart[0].shopId : null;
+          if (cartShopId && String(cartShopId) !== String(shopId)) {
+            confirm({
+              title: "Items from another shop in cart",
+              message: "Your cart currently has items from another store. Clear your cart to shop here, or keep your old cart?",
+              confirmText: "Clear Cart",
+              cancelText: "Keep Old Cart",
+              danger: true,
+            }).then((shouldClear) => {
+              if (shouldClear) {
+                setCart([]);
+                toast("Cart cleared for the new shop", "info");
+              }
+            });
+          }
           return;
         }
       }
@@ -544,11 +592,12 @@ export default function App() {
 
     let cancelled = false;
     const refresh = async () => {
+      if (qrSwitchInFlightRef.current) return;
       try {
         const res = await userFetch(loggedInUser, `/users/${userId}?t=${Date.now()}`);
         if (!res.ok) return;
         const fresh = await res.json();
-        if (cancelled || !fresh || !fresh._id) return;
+        if (cancelled || qrSwitchInFlightRef.current || !fresh || !fresh._id) return;
         // Server response omits sessionToken — preserve the in-memory one.
         const next = { ...fresh, sessionToken: loggedInUser.sessionToken };
         try { localStorage.setItem("packitout_user", JSON.stringify(next)); } catch (e) {}
@@ -633,8 +682,8 @@ export default function App() {
     window.location.hash = "#shop";
   };
 
-  const handleSetPrimaryShop = async (shopId) => {
-    const shopName = viewingShop?.name || "Your Store";
+  const handleSetPrimaryShop = async (shopId, { fromQr = false } = {}) => {
+    const shopName = viewingShop?.name || "";
     const shopPin = viewingShop?.pincode || "";
     const shopOpen = viewingShop?.isOpen;
 
@@ -648,9 +697,9 @@ export default function App() {
       }
       setGuestShopRevision(r => r + 1);
       window.dispatchEvent(new CustomEvent('PACKITOUT_SHOP_CHANGED', { detail: { shopId, pincode: shopPin, shopName } }));
-      triggerShopWelcome({ name: shopName, pincode: shopPin, isOpen: shopOpen, shopImage: viewingShop?.shopImage });
+      triggerShopWelcome({ name: shopName || "Your Store", pincode: shopPin, isOpen: shopOpen, shopImage: viewingShop?.shopImage });
       setViewingShop(null);
-      window.location.hash = "";
+      if (!fromQr) window.location.hash = "";
       return;
     }
 
@@ -666,19 +715,22 @@ export default function App() {
         setLoggedInUser(next);
         try { localStorage.setItem("packitout_user", JSON.stringify(next)); } catch (e) {}
         triggerShopWelcome({
-          name: shopName || next.primaryShop?.name,
+          name: shopName || next.primaryShop?.name || "Your Store",
           pincode: shopPin || next.pincode,
           isOpen: shopOpen ?? next.primaryShop?.isOpen,
           shopImage: viewingShop?.shopImage || next.primaryShop?.shopImage
         });
         toast("Primary shop updated");
         setViewingShop(null);
-        window.location.hash = "";
+        if (!fromQr) window.location.hash = "";
       } else {
         toast("Failed to update shop.", 'error');
       }
     } catch (err) { toast("Failed to update shop.", 'error'); }
   };
+
+  const handleSetPrimaryShopRef = useRef(handleSetPrimaryShop);
+  handleSetPrimaryShopRef.current = handleSetPrimaryShop;
 
   const renderContent = () => {
     if (currentView === "admin") {

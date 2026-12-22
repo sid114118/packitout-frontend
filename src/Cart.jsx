@@ -257,12 +257,22 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
     });
   };
 
+  const activeShopId = (typeof user?.primaryShop === 'object' ? user?.primaryShop?._id : user?.primaryShop) || (() => {
+    try { return localStorage.getItem('packitout_guest_shop_id'); } catch { return null; }
+  })();
+
+  const activeShopName = (typeof user?.primaryShop === 'object' ? user?.primaryShop?.name : '') || (() => {
+    try { return localStorage.getItem('packitout_guest_shop_name') || ''; } catch { return ''; }
+  })();
+
   // 🕵️ Fetch Target Shop
   // We determine the shop based on the items in the cart. If the cart is empty,
   // we fallback to primaryShopId.
-  const cartShopId = (cart && cart.length > 0 && cart[0].shopId) || user?.primaryShop?._id || user?.primaryShop || (() => {
-    try { return localStorage.getItem('packitout_guest_shop_id'); } catch { return null; }
-  })();
+  const cartShopId = (cart && cart.length > 0 && cart[0].shopId) || activeShopId;
+
+  const isDifferentShopCart = Boolean(
+    cart && cart.length > 0 && cartShopId && activeShopId && String(cartShopId) !== String(activeShopId)
+  );
 
   // Seed targetShop immediately from user.primaryShop or cached active shop so
   // "Confirming shop details..." doesn't block the screen while fresh status loads!
@@ -375,6 +385,33 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
       </div>
 
       <div style={{ padding: '16px', maxWidth: '800px', margin: '0 auto' }}>
+
+        {/* ⚠️ SAFETY BANNER: Cart belongs to a different shop than the one currently open */}
+        {isDifferentShopCart && (
+          <div style={{ backgroundColor: '#fffbeb', border: '1.5px solid #f59e0b', borderRadius: '16px', padding: '14px 16px', marginBottom: '16px', display: 'flex', flexDirection: 'column', gap: '10px', boxShadow: '0 4px 12px rgba(245, 158, 11, 0.12)' }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px' }}>
+              <span style={{ fontSize: '1.25rem', lineHeight: 1.1 }}>⚠️</span>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontWeight: '900', color: '#92400e', fontSize: '0.92rem', marginBottom: '3px' }}>
+                  Cart items are from another shop
+                </div>
+                <div style={{ fontSize: '0.8rem', color: '#78350f', lineHeight: 1.4, fontWeight: '600' }}>
+                  These items belong to <strong>{targetShop?.name || 'your previous shop'}</strong>, not <strong>{activeShopName || 'the shop you just opened'}</strong>. Placing an order now will send it to <strong>{targetShop?.name || 'that previous shop'}</strong>.
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCart([]);
+                if (onBack) onBack();
+              }}
+              style={{ width: '100%', padding: '10px 14px', backgroundColor: '#d97706', color: '#fff', border: 'none', borderRadius: '10px', fontWeight: '800', fontSize: '0.85rem', cursor: 'pointer' }}
+            >
+              Clear Cart &amp; Shop at {activeShopName || 'Current Store'}
+            </button>
+          </div>
+        )}
 
         {/* 🛵 / 🏃‍♂️ FULFILLMENT SELECTOR (When Shop Offers Delivery) */}
         {shopSupportsDelivery && (

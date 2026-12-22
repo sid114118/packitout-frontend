@@ -240,14 +240,35 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
 
   useEffect(() => {
     const handleShopChanged = (e) => {
-      if (e.detail?.shopName) {
-        setActiveShopName(e.detail.shopName);
+      const detail = e.detail || {};
+      if (detail.shopName) {
+        setActiveShopName(detail.shopName);
       } else if (!user) {
-        setActiveShopName(localStorage.getItem("packitout_guest_shop_name") || "");
+        const storedName = localStorage.getItem("packitout_guest_shop_name") || "";
+        setActiveShopName(storedName);
+        if (!storedName && detail.shopId) {
+          fetch(`${BASE_URL}/shops/${detail.shopId}/checkout-info`)
+            .then(res => (res.ok ? res.json() : fetch(`${BASE_URL}/shops/${detail.shopId}/menu/lean`).then(r => r.json())))
+            .then(data => {
+              if (data && data.name) {
+                localStorage.setItem("packitout_guest_shop_name", data.name);
+                if (!detail.pincode && data.pincode && !localStorage.getItem("packitout_guest_pincode")) {
+                  localStorage.setItem("packitout_guest_pincode", data.pincode);
+                }
+                setActiveShopName(data.name);
+                if (data.deliveryEnabledByAdmin && data.deliveryActive) {
+                  setDeliveryInfo({ active: true, mins: data.deliveryEstimatedMins || 30 });
+                } else {
+                  setDeliveryInfo(null);
+                }
+              }
+            })
+            .catch(console.error);
+        }
       }
-      if (e.detail?.deliveryEnabledByAdmin !== undefined) {
-        if (e.detail.deliveryEnabledByAdmin && e.detail.deliveryActive) {
-          setDeliveryInfo({ active: true, mins: e.detail.deliveryEstimatedMins || 30 });
+      if (detail.deliveryEnabledByAdmin !== undefined) {
+        if (detail.deliveryEnabledByAdmin && detail.deliveryActive) {
+          setDeliveryInfo({ active: true, mins: detail.deliveryEstimatedMins || 30 });
         } else {
           setDeliveryInfo(null);
         }
