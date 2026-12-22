@@ -383,7 +383,7 @@ export default function App() {
 
           if (activeUser) {
             qrSwitchInFlightRef.current = true;
-            handleSetPrimaryShopRef.current(shopId, { fromQr: true })
+            handleSetPrimaryShopRef.current(shopId, { fromQr: true, pinOverride: pin })
               .finally(() => { qrSwitchInFlightRef.current = false; });
           } else {
             setGuestShopRevision(r => r + 1);
@@ -682,9 +682,10 @@ export default function App() {
     window.location.hash = "#shop";
   };
 
-  const handleSetPrimaryShop = async (shopId, { fromQr = false } = {}) => {
+  const handleSetPrimaryShop = async (shopId, { fromQr = false, pinOverride = "" } = {}) => {
     const shopName = viewingShop?.name || "";
-    const shopPin = viewingShop?.pincode || "";
+    const rawPin = pinOverride || viewingShop?.pincode || "";
+    const shopPin = /^\d{6}$/.test(String(rawPin).trim()) ? String(rawPin).trim() : "";
     const shopOpen = viewingShop?.isOpen;
 
     if (!loggedInUser) {
@@ -704,9 +705,12 @@ export default function App() {
     }
 
     try {
+      const payload = shopPin
+        ? { primaryShop: shopId, pincode: shopPin }
+        : { primaryShop: shopId };
       const response = await userFetch(loggedInUser, `/users/${loggedInUser._id}`, {
         method: "PATCH",
-        body: JSON.stringify({ primaryShop: shopId })
+        body: JSON.stringify(payload)
       });
       if (response.ok) {
         const updatedUser = await response.json();
@@ -767,7 +771,7 @@ export default function App() {
             if (pin) localStorage.setItem("packitout_guest_pincode", pin);
             setGuestShopRevision(r => r + 1);
             if (loggedInUser && shopId) {
-              handleSetPrimaryShop(shopId);
+              handleSetPrimaryShop(shopId, { pinOverride: pin });
             } else {
               window.location.hash = "";
             }

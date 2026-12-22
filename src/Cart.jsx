@@ -558,7 +558,7 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
           /* 🏪 LOCKED SHOP SELECTION (For Store Pickup) */
           <div style={{ backgroundColor: '#fff', padding: '16px', borderRadius: '20px', marginBottom: '20px', boxShadow: '0 4px 15px rgba(0,0,0,0.03)' }}>
             <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '800', marginBottom: '12px', letterSpacing: '0.5px', textTransform: 'uppercase' }}>
-              📍 Pickup From ({user?.pincode})
+              📍 Pickup From ({targetShop?.pincode || user?.pincode})
             </div>
 
             {loadingShops ? (
