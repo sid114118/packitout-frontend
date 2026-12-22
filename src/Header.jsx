@@ -1,9 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { useToast } from './ui/DialogProvider.jsx';
 import { userFetch, BASE_URL } from './utils/api.js';
 import { triggerShopWelcome } from './utils/shopWelcome.js';
 import { cdnImage, handleImageError } from './utils/cloudinaryUrl.js';
 import StorefrontIcon from './ui/StorefrontIcon.jsx';
+import zeepzyLogo from './assets/zeepzy-logo.png';
 
 function formatShopDistance(km) {
   if (typeof km !== 'number' || !Number.isFinite(km)) return null;
@@ -46,10 +48,22 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
   })();
 
   useEffect(() => {
-    if (isChanging) {
-      const t = setTimeout(() => pincodeInputRef.current?.focus(), 80);
-      return () => clearTimeout(t);
-    }
+    if (!isChanging) return;
+    const t = setTimeout(() => pincodeInputRef.current?.focus(), 80);
+
+    const prevBodyOverflow = document.body.style.overflow;
+    const prevHtmlOverflow = document.documentElement.style.overflow;
+    const prevBodyOverscroll = document.body.style.overscrollBehavior;
+    document.body.style.overflow = 'hidden';
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overscrollBehavior = 'none';
+
+    return () => {
+      clearTimeout(t);
+      document.body.style.overflow = prevBodyOverflow;
+      document.documentElement.style.overflow = prevHtmlOverflow;
+      document.body.style.overscrollBehavior = prevBodyOverscroll;
+    };
   }, [isChanging]);
 
   const handleFindShops = async () => {
@@ -254,14 +268,14 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
       style={{
         background: embedded ? 'transparent' : 'linear-gradient(180deg, #15803d 0%, #16a34a 100%)',
         position: 'relative',
-        zIndex: 1000,
+        zIndex: isChanging ? 1002 : 1000,
         boxShadow: embedded || isChanging ? 'none' : '0 4px 14px rgba(21, 128, 61, 0.16)'
       }}
     >
       
       <div style={{ padding: embedded ? '12px 16px 8px' : '12px 16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px' }}>
 
-        {/* LEFT: Stacked Location Button with Open Status & CHANGE text */}
+        {/* LEFT: Stacked Brand Logo + Shop Location Button */}
         <div
           onClick={() => setIsChanging(!isChanging)}
           role="button"
@@ -270,11 +284,8 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
           className="pio-press"
           style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer', flex: 1, minWidth: 0 }}
         >
-          <div style={{ width: '38px', height: '38px', borderRadius: '12px', backgroundColor: 'rgba(255, 255, 255, 0.16)', border: '1px solid rgba(255, 255, 255, 0.22)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
-              <circle cx="12" cy="10" r="3" />
-            </svg>
+          <div style={{ width: '38px', height: '38px', borderRadius: '12px', backgroundColor: '#ffffff', border: '1px solid rgba(255, 255, 255, 0.35)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden', boxShadow: '0 2px 8px rgba(0, 0, 0, 0.14)' }}>
+            <img src={zeepzyLogo} alt="Zeepzy" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minWidth: 0, flex: 1 }}>
 
@@ -347,17 +358,43 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
         </div>
       </div>
 
+      {/* 🌑 DIM & BLUR BACKDROP OVER HOME PAGE */}
+      {isChanging && typeof document !== 'undefined' && createPortal(
+        <div
+          onClick={() => setIsChanging(false)}
+          aria-hidden="true"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1000,
+            backgroundColor: 'rgba(0, 0, 0, 0.56)',
+            backdropFilter: 'blur(6px)',
+            WebkitBackdropFilter: 'blur(6px)',
+            touchAction: 'none',
+            animation: 'pioBackdropFade 0.2s ease-out',
+          }}
+        >
+          <style>{`@keyframes pioBackdropFade { from { opacity: 0; } to { opacity: 1; } }`}</style>
+        </div>,
+        document.body
+      )}
+
       {/* 🔍 EXPANDING SHOP SELECTOR */}
       {isChanging && (() => {
         const selectedShop = shops.find(s => s._id === selectedShopId);
         return (
           <div style={{
+            position: 'absolute',
+            top: '100%',
+            left: 0,
+            right: 0,
+            zIndex: 1002,
             backgroundColor: '#ffffff',
             padding: '16px 16px 18px',
             borderTop: '1px solid #f1f5f9',
             borderBottom: '1px solid #e2e8f0',
-            borderRadius: embedded ? '0 0 22px 22px' : '0 0 20px 20px',
-            boxShadow: '0 20px 40px -12px rgba(15, 23, 42, 0.2)',
+            borderRadius: '0 0 22px 22px',
+            boxShadow: '0 22px 48px -12px rgba(0, 0, 0, 0.35)',
             animation: 'pioHeaderPanelSlide 0.24s cubic-bezier(0.16, 1, 0.3, 1)',
             boxSizing: 'border-box',
           }}>
@@ -439,12 +476,12 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
                 gap: '8px',
                 padding: '0 12px',
                 borderRadius: '12px',
-                border: isValidPincode ? '1.5px solid #16a34a' : '1.5px solid #cbd5e1',
+                border: isValidPincode ? '1.5px solid #ff4757' : '1.5px solid #cbd5e1',
                 backgroundColor: '#f8fafc',
                 transition: 'border-color 0.18s ease, box-shadow 0.18s ease',
-                boxShadow: isValidPincode ? '0 0 0 3px rgba(22, 163, 74, 0.1)' : 'none',
+                boxShadow: isValidPincode ? '0 0 0 3px rgba(255, 71, 87, 0.14)' : 'none',
               }}>
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={isValidPincode ? '#16a34a' : '#64748b'} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke={isValidPincode ? '#ff4757' : '#64748b'} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
                   <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z" />
                   <circle cx="12" cy="10" r="3" />
                 </svg>
@@ -519,7 +556,7 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
                 className="pio-press"
                 style={{
                   background: (isValidPincode && !loadingShops)
-                    ? 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)'
+                    ? 'linear-gradient(135deg, #ff6b6b 0%, #ff4757 100%)'
                     : '#cbd5e1',
                   color: '#ffffff',
                   border: 'none',
@@ -528,7 +565,7 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
                   fontWeight: 800,
                   cursor: (isValidPincode && !loadingShops) ? 'pointer' : 'not-allowed',
                   fontSize: '0.92rem',
-                  boxShadow: (isValidPincode && !loadingShops) ? '0 4px 12px rgba(22, 163, 74, 0.28)' : 'none',
+                  boxShadow: (isValidPincode && !loadingShops) ? '0 6px 16px -4px rgba(255, 71, 87, 0.45)' : 'none',
                   display: 'inline-flex',
                   alignItems: 'center',
                   gap: '6px',
@@ -594,6 +631,8 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
                     gap: '10px',
                     maxHeight: '48vh',
                     overflowY: 'auto',
+                    overscrollBehavior: 'contain',
+                    WebkitOverflowScrolling: 'touch',
                     padding: '2px 2px 4px',
                   }}
                 >
@@ -830,14 +869,14 @@ export default function Header({ user, onUserUpdate, embedded = false }) {
                     padding: '14px 16px',
                     background: isSavingShop
                       ? '#64748b'
-                      : 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)',
+                      : 'linear-gradient(135deg, #ff6b6b 0%, #ff4757 100%)',
                     color: '#ffffff',
                     border: 'none',
                     borderRadius: '14px',
                     fontWeight: 800,
                     cursor: isSavingShop ? 'not-allowed' : 'pointer',
                     fontSize: '0.96rem',
-                    boxShadow: isSavingShop ? 'none' : '0 8px 20px -4px rgba(22, 163, 74, 0.38)',
+                    boxShadow: isSavingShop ? 'none' : '0 8px 22px -4px rgba(255, 71, 87, 0.45)',
                     display: 'flex',
                     alignItems: 'center',
                     justifyContent: 'center',
