@@ -89,7 +89,7 @@ export const GROCERY_SYNONYMS = {
   // Dairy & Bakery
   'doodh': ['milk'],
   'dudh': ['milk'],
-  'milk': ['doodh', 'dudh', 'dairy'],
+  'milk': ['doodh', 'dudh'],
   'dahi': ['curd', 'yogurt'],
   'curd': ['dahi', 'yogurt'],
   'yogurt': ['dahi', 'curd'],
@@ -206,7 +206,17 @@ export const GROCERY_SYNONYMS = {
   'harpic': ['toilet cleaner', 'cleaner'],
   'cleaner': ['harpic', 'lizol', 'colin'],
   'lizol': ['floor cleaner'],
-  'pocha': ['floor cleaner', 'mop']
+  'pocha': ['floor cleaner', 'mop'],
+  'kaju': ['cashew', 'cashews'],
+  'cashew': ['kaju'],
+  'cashews': ['kaju'],
+  'badam': ['almond', 'almonds'],
+  'badaam': ['almond', 'almonds'],
+  'almond': ['badam', 'badaam'],
+  'almonds': ['badam', 'badaam'],
+  'kishmish': ['raisin', 'raisins'],
+  'raisin': ['kishmish'],
+  'raisins': ['kishmish']
 };
 
 // 2. Stop words to remove so queries like "packet of milk" or "lays blue wala" work cleanly
@@ -268,14 +278,29 @@ export const stemWord = (word) => {
   return w;
 };
 
-// 4. Token Cleaner: Strips punctuation, stop-words, and stems words
+// 4. Text Normalizer & Token Cleaner: Normalizes apostrophes/units, strips stop-words, and stems words
+export const normalizeSearchText = (str = '') => {
+  if (!str) return '';
+  return String(str)
+    .toLowerCase()
+    .replace(/['’]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/(\d+(?:\.\d+)?)\s*(ml|ltr|litres?|liter|l|gms?|grams?|g|kgs?|kg|pieces?|pcs?)\b/g, (_, num, unit) => {
+      let u = unit;
+      if (u === 'gm' || u === 'gms' || u === 'gram' || u === 'grams') u = 'g';
+      else if (u === 'kgs') u = 'kg';
+      else if (u === 'ltr' || u === 'liter' || u === 'litre' || u === 'litres') u = 'l';
+      else if (u === 'pcs' || u === 'piece' || u === 'pieces') u = 'pc';
+      return `${num}${u}`;
+    })
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
 export const cleanAndStemQuery = (rawQuery = '') => {
   if (!rawQuery) return { cleanString: '', tokens: [], rawTokens: [] };
-  const rawTokens = rawQuery
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter(Boolean);
+  const normalized = normalizeSearchText(rawQuery);
+  const rawTokens = normalized ? normalized.split(' ').filter(Boolean) : [];
 
   const meaningful = rawTokens.filter(t => !STOP_WORDS.has(t));
   const finalTokens = (meaningful.length > 0 ? meaningful : rawTokens).map(stemWord);
@@ -361,17 +386,23 @@ export const matchesWordBoundary = (haystack = '', word = '') => {
 export const scoreProduct = (item, rawQuery, cleanTokens, expandedTokens, categoryIntent) => {
   if (!item) return -1;
   const qLower = rawQuery.toLowerCase().trim();
-  const name = String(item.name || '').toLowerCase();
-  const brand = String(item.brand || '').toLowerCase();
-  const category = String(item.category || '').toLowerCase();
-  const subCategory = String(item.subCategory || '').toLowerCase();
-  const barcode = String(item.barcode || '').toLowerCase();
-  const tagsStr = Array.isArray(item.searchTags) ? item.searchTags.join(' ').toLowerCase() : String(item.searchTags || '').toLowerCase();
+  const qNorm = normalizeSearchText(rawQuery);
+  const qCompact = qNorm.replace(/\s+/g, '');
 
-  const fullHaystack = `${name} ${brand} ${category} ${subCategory} ${barcode} ${tagsStr}`;
+  const name = normalizeSearchText(item.name || '');
+  const brand = normalizeSearchText(item.brand || '');
+  const qnty = normalizeSearchText(item.qnty || '');
+  const category = normalizeSearchText(item.category || '');
+  const subCategory = normalizeSearchText(item.subCategory || '');
+  const barcode = String(item.barcode || '').trim().toLowerCase();
+  const tagsRaw = Array.isArray(item.searchTags) ? item.searchTags.join(' ') : String(item.searchTags || '');
+  const tagsStr = normalizeSearchText(tagsRaw);
 
-  // 1. Exact Barcode Match = Highest Priority (Immediate direct hit)
-  if (barcode && (barcode === qLower || barcode.includes(qLower))) {
+  const fullHaystack = `${name} ${brand} ${qnty} ${category} ${subCategory} ${barcode} ${tagsStr}`.trim();
+  const compactNameBrand = `${name}${brand}${qnty}`.replace(/\s+/g, '');
+
+  // 1. Exact or Partial Barcode Match = Highest Priority (Immediate direct hit)
+  if (barcode && qLower.length >= 3 && (barcode === qLower || barcode.includes(qLower))) {
     return 1000;
   }
 
@@ -384,34 +415,43 @@ export const scoreProduct = (item, rawQuery, cleanTokens, expandedTokens, catego
   }
 
   // 3. Token Verification:
-  // Either all clean tokens must be found, OR their expanded synonyms must be found
-  const hasAllDirectTokens = cleanTokens.length > 0 && cleanTokens.every(tok => {
-    return matchesWordBoundary(fullHaystack, tok) || fullHaystack.includes(tok);
-  });
+  // Every meaningful token must match directly, via compact brand+name, or via its Hinglish synonyms
+  const fullPhrase = cleanTokens.join(' ');
+  const phraseSyns = (GROCERY_SYNONYMS[fullPhrase] || []).map(s => normalizeSearchText(s));
+  const phraseSynMatch = phraseSyns.length > 0 && phraseSyns.some(ps => ps && (matchesWordBoundary(fullHaystack, ps) || fullHaystack.includes(ps)));
 
-  const hasAllExpandedTokens = !hasAllDirectTokens && expandedTokens.length > 0 && cleanTokens.some(tok => {
-    // Check if at least the core concept is present via synonym
+  const allTokensMatch = cleanTokens.length > 0 && cleanTokens.every(tok => {
+    if (matchesWordBoundary(fullHaystack, tok) || fullHaystack.includes(tok)) return true;
+    if (tok.length >= 4 && compactNameBrand.includes(tok)) return true;
     const syns = GROCERY_SYNONYMS[tok] || [];
-    return syns.some(s => matchesWordBoundary(fullHaystack, s) || fullHaystack.includes(s));
+    return syns.some(s => {
+      const sn = normalizeSearchText(s);
+      return sn && (matchesWordBoundary(fullHaystack, sn) || fullHaystack.includes(sn));
+    });
   });
 
-  if (!hasAllDirectTokens && !hasAllExpandedTokens) {
+  const compactSingleMatch = cleanTokens.length === 1 && qCompact.length >= 5 && compactNameBrand.includes(qCompact);
+
+  if (!allTokensMatch && !phraseSynMatch && !compactSingleMatch) {
     return -1; // Does not match
   }
 
-  let score = 50;
+  let score = 80;
 
   // Exact full title match
-  if (name === qLower) score += 300;
-  else if (name.startsWith(qLower)) score += 180;
-  else if (matchesWordBoundary(name, qLower)) score += 120;
+  if (name === qNorm) score += 300;
+  else if (name.startsWith(qNorm)) score += 180;
+  else if (matchesWordBoundary(name, qNorm) || name.includes(qNorm)) score += 120;
+  else if (qCompact.length >= 5 && compactNameBrand.includes(qCompact)) score += 100;
 
-  // Direct token in title boost
+  // Direct token in title/brand/qnty/tags boost
   for (const tok of cleanTokens) {
     if (matchesWordBoundary(name, tok)) score += 60;
     else if (name.includes(tok)) score += 30;
     if (matchesWordBoundary(brand, tok)) score += 40;
-    if (matchesWordBoundary(tagsStr, tok)) score += 30;
+    else if (brand.includes(tok)) score += 20;
+    if (matchesWordBoundary(qnty, tok) || (qnty && qnty.includes(tok))) score += 45;
+    if (matchesWordBoundary(tagsStr, tok) || (tagsStr && tagsStr.includes(tok))) score += 30;
   }
 
   // Synonym in title boost
@@ -424,7 +464,8 @@ export const scoreProduct = (item, rawQuery, cleanTokens, expandedTokens, catego
 
   // 4. Category-Weighted Intent Boost
   if (categoryIntent) {
-    const catMatches = category.includes(categoryIntent.category.toLowerCase()) || subCategory.includes(categoryIntent.category.toLowerCase());
+    const intentCatNorm = normalizeSearchText(categoryIntent.category);
+    const catMatches = category.includes(intentCatNorm) || subCategory.includes(intentCatNorm);
     if (catMatches) {
       score += categoryIntent.boost; // Give massive priority to the right aisle!
 
@@ -434,17 +475,15 @@ export const scoreProduct = (item, rawQuery, cleanTokens, expandedTokens, catego
       }
     } else {
       // If category intent was strong (e.g. milk -> Dairy), but this product is in Bakery (Milk Bikis), penalize slightly
-      if (name.includes('biscuit') || name.includes('cookie') || name.includes('cake') || name.includes('candy')) {
+      if (name.includes('biscuit') || name.includes('cookie') || name.includes('cake') || name.includes('candy') || name.includes('chocolate')) {
         score -= 40;
       }
     }
   }
 
-  // 5. In-Stock Priority
+  // 5. In-Stock Priority (keeps matched out-of-stock items positive so filters still show them)
   if (item.inStock !== false) {
-    score += 40;
-  } else {
-    score -= 100; // Demote out-of-stock items
+    score += 120;
   }
 
   // 6. Featured item priority
@@ -452,7 +491,7 @@ export const scoreProduct = (item, rawQuery, cleanTokens, expandedTokens, catego
     score += 15;
   }
 
-  return score;
+  return Math.max(1, score);
 };
 
 // 9. Smart Live Suggestions Generator (for the pills below the searchbar)

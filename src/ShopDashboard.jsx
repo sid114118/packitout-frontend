@@ -21,30 +21,47 @@ import { shopFetch, BASE_URL } from './utils/api.js';
 import { playArrivalBell } from './utils/orderAlarm.js';
 import { buildParchiBillWhatsApp, openWhatsAppChat } from './utils/whatsappShare.js';
 
-// ⚡ PERFORMANCE: Cache only lightweight item fields in sessionStorage (<50KB)
+// ⚡ PERFORMANCE: Cache only lightweight item fields in sessionStorage
 // instead of serializing 6+ MB of full MongoDB BSON documents which blocks the main thread.
+const toSlimInventoryItem = (item) => ({
+  product: {
+    _id: item?.product?._id || item?.product,
+    name: item?.product?.name,
+    brand: item?.product?.brand,
+    qnty: item?.product?.qnty,
+    mrp: item?.product?.mrp,
+    emoji: item?.product?.emoji,
+    image: item?.product?.image,
+    category: item?.product?.category,
+    subCategory: item?.product?.subCategory,
+    barcode: item?.product?.barcode,
+    ...(Array.isArray(item?.product?.searchTags) && item.product.searchTags.length > 0
+      ? { searchTags: item.product.searchTags.slice(0, 12) }
+      : {}),
+  },
+  sellingPrice: item?.sellingPrice,
+  inStock: item?.inStock,
+  isFeatured: item?.isFeatured,
+  featuredRank: item?.featuredRank,
+});
+
 const cacheSlimInventory = (shopId, inventory) => {
-  if (!shopId || !Array.isArray(inventory) || inventory.length === 0) return;
-  try {
-    const slim = inventory.slice(0, 250).map(item => ({
-      product: {
-        _id: item?.product?._id || item?.product,
-        name: item?.product?.name,
-        brand: item?.product?.brand,
-        qnty: item?.product?.qnty,
-        mrp: item?.product?.mrp,
-        emoji: item?.product?.emoji,
-        image: item?.product?.image,
-        category: item?.product?.category,
-        barcode: item?.product?.barcode,
-      },
-      sellingPrice: item?.sellingPrice,
-      inStock: item?.inStock,
-      isFeatured: item?.isFeatured,
-      featuredRank: item?.featuredRank,
-    }));
-    sessionStorage.setItem(`shop_inventory_${shopId}`, JSON.stringify(slim));
-  } catch {}
+  if (!shopId || !Array.isArray(inventory)) return;
+  const key = `shop_inventory_${shopId}`;
+  if (inventory.length === 0) {
+    try { sessionStorage.removeItem(key); } catch {}
+    return;
+  }
+  const caps = [3000, 1000, 250];
+  for (const cap of caps) {
+    try {
+      const slim = inventory.slice(0, cap).map(toSlimInventoryItem);
+      sessionStorage.setItem(key, JSON.stringify(slim));
+      return;
+    } catch {
+      // Retry with smaller cap if sessionStorage quota is tight
+    }
+  }
 };
 
 export default function ShopDashboard({ user, onExit }) {
@@ -394,13 +411,15 @@ export default function ShopDashboard({ user, onExit }) {
     }
   };
 
-  const handleInventoryUpdate = async (productId, sellingPrice, inStock = true, isFeatured = undefined, featuredRank = undefined) => {
-    // ⚡ OPTIMISTIC UI: Update instantly in memory so the toggle or price responds in 0ms!
+  const handleInventoryUpdate = async (productId, sellingPrice, inStock = true, isFeatured = undefined, featuredRank = undefined, productDoc = null) => {
+    // ⚡ OPTIMISTIC UI: Update existing item OR insert newly added item instantly in memory!
     setShopData(prev => {
       const inv = prev?.inventory || [];
+      let found = false;
       const updatedInv = inv.map(item => {
         const id = item?.product?._id || item?.product;
         if (String(id) === String(productId)) {
+          found = true;
           return {
             ...item,
             sellingPrice: Number(sellingPrice),
@@ -411,6 +430,19 @@ export default function ShopDashboard({ user, onExit }) {
         }
         return item;
       });
+      if (!found) {
+        const resolvedProduct = productDoc || masterCatalog.find(m => String(m?._id) === String(productId));
+        if (resolvedProduct && resolvedProduct._id) {
+          updatedInv.unshift({
+            product: resolvedProduct,
+            sellingPrice: Number(sellingPrice),
+            inStock: Boolean(inStock),
+            isFeatured: Boolean(isFeatured),
+            featuredRank: featuredRank !== undefined ? Number(featuredRank) : 999,
+          });
+        }
+      }
+      cacheSlimInventory(shopData._id, updatedInv);
       return { ...prev, inventory: updatedInv };
     });
 
@@ -486,10 +518,11 @@ export default function ShopDashboard({ user, onExit }) {
 
   const handleInventoryRemove = async (productId) => {
     // ⚡ OPTIMISTIC UI: Instantly remove from screen
-    setShopData(prev => ({
-      ...prev,
-      inventory: (prev?.inventory || []).filter(item => String(item?.product?._id || item?.product) !== String(productId))
-    }));
+    setShopData(prev => {
+      const nextInv = (prev?.inventory || []).filter(item => String(item?.product?._id || item?.product) !== String(productId));
+      cacheSlimInventory(shopData._id, nextInv);
+      return { ...prev, inventory: nextInv };
+    });
 
     try {
       const res = await shopFetch(shopData, `/shops/${shopData._id}/inventory/${productId}`, {

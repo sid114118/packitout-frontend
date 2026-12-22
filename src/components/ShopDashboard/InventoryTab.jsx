@@ -1,8 +1,14 @@
-import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback, useDeferredValue } from 'react';
 import Fuse from 'fuse.js';
 import { useToast, useConfirm, usePrompt } from '../../ui/DialogProvider.jsx';
 import { cdnImage } from '../../utils/cloudinaryUrl.js';
 import { shopFetch } from '../../utils/api.js';
+import {
+  cleanAndStemQuery,
+  expandQueryTokens,
+  detectCategoryIntent,
+  scoreProduct,
+} from '../../utils/grocerySearchEngine.js';
 import CameraBarcodeModal from './CameraBarcodeModal.jsx';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
@@ -35,7 +41,8 @@ export default function InventoryTab({
   // --- STATES FOR SEARCH & EDITING ---
   const [searchMaster, setSearchMaster] = useState("");
   const [searchInventoryInput, setSearchInventoryInput] = useState("");
-  const [appliedSearch, setAppliedSearch] = useState("");
+  const deferredInventorySearch = useDeferredValue(searchInventoryInput);
+  const inventorySearchInputRef = useRef(null);
   const [inventoryFilter, setInventoryFilter] = useState("all"); // 'all' | 'featured' | 'outOfStock'
   const [visibleCount, setVisibleCount] = useState(30);
   const [isUpdatingRank, setIsUpdatingRank] = useState(false);
@@ -43,7 +50,7 @@ export default function InventoryTab({
 
   useEffect(() => {
     setVisibleCount(30);
-  }, [inventoryFilter, appliedSearch]);
+  }, [inventoryFilter, deferredInventorySearch]);
 
   // States for Inline Price & MRP Editing
   const [editingId, setEditingId] = useState(null);
@@ -193,7 +200,7 @@ export default function InventoryTab({
 
       // Auto-add to inventory
       if (createdProduct && createdProduct._id) {
-        await handleInventoryUpdate(createdProduct._id, createdProduct.mrp, true);
+        await handleInventoryUpdate(createdProduct._id, createdProduct.mrp, true, undefined, undefined, createdProduct);
       }
     } catch (err) {
       console.error(err);
@@ -215,6 +222,7 @@ export default function InventoryTab({
 
   // --- PAGINATED REMAINING CATALOG ITEMS (50 per page, infinite scroll) ---
   const [availableItems, setAvailableItems] = useState([]);
+  const [loadedMasterQuery, setLoadedMasterQuery] = useState("");
   const [availablePage, setAvailablePage] = useState(1);
   const [availableHasMore, setAvailableHasMore] = useState(false);
   const [unfilteredMissingTotal, setUnfilteredMissingTotal] = useState(null);
@@ -224,23 +232,42 @@ export default function InventoryTab({
   const [availableError, setAvailableError] = useState(null);
   const [locallyAddedIds, setLocallyAddedIds] = useState(() => new Set());
   const availableReqIdRef = useRef(0);
+  const availableAbortRef = useRef(null);
+  const initialUnfilteredRef = useRef(null);
+  const knownCatalogMapRef = useRef(new Map());
   const loadingMoreRef = useRef(false);
   const availableScrollRef = useRef(null);
+
+  // Keep an in-memory map of all seen MasterProducts for 0ms instant pre-filtering while typing
+  useEffect(() => {
+    for (const m of safeCatalog) {
+      if (m && m._id) knownCatalogMapRef.current.set(String(m._id), m);
+    }
+    for (const m of availableItems) {
+      if (m && m._id) knownCatalogMapRef.current.set(String(m._id), m);
+    }
+  }, [safeCatalog, availableItems]);
 
   const shopId = shopData?._id;
   const shopSessionToken = shopData?.sessionToken;
 
-  const fetchAvailableProducts = useCallback(async ({ page = 1, q = "", append = false } = {}) => {
+  const fetchAvailableProducts = useCallback(async ({ page = 1, q = "", append = false, background = false } = {}) => {
     if (!shopId) return;
     if (append && loadingMoreRef.current) return;
 
     const reqId = ++availableReqIdRef.current;
+    if (!append && availableAbortRef.current) {
+      availableAbortRef.current.abort();
+    }
+    const controller = !append ? new AbortController() : null;
+    if (controller) availableAbortRef.current = controller;
+
     if (append) {
       loadingMoreRef.current = true;
       setIsLoadingMoreAvailable(true);
     } else {
       loadingMoreRef.current = false;
-      setIsLoadingAvailable(true);
+      if (!background) setIsLoadingAvailable(true);
       setAvailableError(null);
     }
 
@@ -253,7 +280,8 @@ export default function InventoryTab({
 
       const res = await shopFetch(
         { sessionToken: shopSessionToken },
-        `/shops/${shopId}/available-master-products?${params.toString()}`
+        `/shops/${shopId}/available-master-products?${params.toString()}`,
+        controller ? { signal: controller.signal } : {}
       );
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
@@ -275,19 +303,28 @@ export default function InventoryTab({
         }
         return next;
       });
+      if (!append) setLoadedMasterQuery(q);
       setAvailablePage(data?.page || page);
       setAvailableHasMore(Boolean(data?.hasMore));
       const totalMissing = typeof data?.totalMissing === 'number' ? data.totalMissing : items.length;
       setFilteredMissingTotal(totalMissing);
       if (!q) {
         setUnfilteredMissingTotal(totalMissing);
-        if (!append) setLocallyAddedIds(new Set());
+        if (!append) {
+          setLocallyAddedIds(new Set());
+          initialUnfilteredRef.current = {
+            items,
+            hasMore: Boolean(data?.hasMore),
+            totalMissing,
+          };
+        }
       }
     } catch (err) {
+      if (err?.name === 'AbortError') return;
       if (reqId !== availableReqIdRef.current) return;
-      if (!append) {
+      if (!append && !background) {
         setAvailableError(err.message || 'Failed to load remaining products');
-      } else {
+      } else if (append) {
         toast(err.message || 'Failed to load more products', 'error');
       }
     } finally {
@@ -302,7 +339,26 @@ export default function InventoryTab({
   useEffect(() => {
     if (!isAddProductsOpen) return;
     const q = searchMaster.trim();
-    const delay = q ? 250 : 0;
+
+    // Restore cached page 1 instantly (0ms) when opening or clearing search, then refresh quietly
+    if (!q && initialUnfilteredRef.current) {
+      const cached = initialUnfilteredRef.current;
+      setAvailableItems(cached.items);
+      setAvailablePage(1);
+      setAvailableHasMore(cached.hasMore);
+      setFilteredMissingTotal(cached.totalMissing);
+      setLoadedMasterQuery("");
+      setIsLoadingAvailable(false);
+      setAvailableError(null);
+      if (availableScrollRef.current) {
+        availableScrollRef.current.scrollTop = 0;
+      }
+      fetchAvailableProducts({ page: 1, q: "", append: false, background: true });
+      return;
+    }
+
+    const delay = q ? 120 : 0;
+    if (q) setIsLoadingAvailable(true);
     const timer = setTimeout(() => {
       if (availableScrollRef.current) {
         availableScrollRef.current.scrollTop = 0;
@@ -312,15 +368,48 @@ export default function InventoryTab({
     return () => clearTimeout(timer);
   }, [isAddProductsOpen, searchMaster, fetchAvailableProducts]);
 
+  useEffect(() => {
+    return () => {
+      if (availableAbortRef.current) availableAbortRef.current.abort();
+    };
+  }, []);
+
   const availableToAdd = useMemo(() => {
     return safeCatalog.filter(m => m && !shopProductIdSet.has(String(m._id)));
   }, [safeCatalog, shopProductIdSet]);
 
+  const instantLocalAvailableMatches = useMemo(() => {
+    const q = searchMaster.trim();
+    if (!q || loadedMasterQuery === q) return [];
+    const { tokens } = cleanAndStemQuery(q);
+    if (tokens.length === 0) return [];
+    const expanded = expandQueryTokens(tokens);
+    const intent = detectCategoryIntent(tokens);
+
+    const scored = [];
+    for (const m of knownCatalogMapRef.current.values()) {
+      if (!m || !m._id) continue;
+      const idStr = String(m._id);
+      if (shopProductIdSet.has(idStr) || locallyAddedIds.has(idStr)) continue;
+      const sc = scoreProduct(m, q, tokens, expanded, intent);
+      if (sc > 0) scored.push({ item: m, score: sc });
+    }
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return (a.item.name || '').localeCompare(b.item.name || '');
+    });
+    return scored.slice(0, 50).map(s => s.item);
+  }, [searchMaster, loadedMasterQuery, shopProductIdSet, locallyAddedIds]);
+
   const displayedAvailable = useMemo(() => {
+    const q = searchMaster.trim();
+    if (q && loadedMasterQuery !== q) {
+      return instantLocalAvailableMatches;
+    }
     return availableItems.filter(
       m => m && m._id && !shopProductIdSet.has(String(m._id)) && !locallyAddedIds.has(String(m._id))
     );
-  }, [availableItems, shopProductIdSet, locallyAddedIds]);
+  }, [searchMaster, loadedMasterQuery, instantLocalAvailableMatches, availableItems, shopProductIdSet, locallyAddedIds]);
 
   const remainingCatalogCount = unfilteredMissingTotal !== null
     ? Math.max(0, unfilteredMissingTotal - locallyAddedIds.size)
@@ -335,6 +424,7 @@ export default function InventoryTab({
       availableHasMore &&
       !isLoadingAvailable &&
       !isLoadingMoreAvailable &&
+      loadedMasterQuery === searchMaster.trim() &&
       displayedAvailable.length > 0 &&
       displayedAvailable.length < 15
     ) {
@@ -349,6 +439,7 @@ export default function InventoryTab({
     availableHasMore,
     isLoadingAvailable,
     isLoadingMoreAvailable,
+    loadedMasterQuery,
     displayedAvailable.length,
     availablePage,
     searchMaster,
@@ -367,7 +458,24 @@ export default function InventoryTab({
     }
   };
 
-  // ⚡ FAST TOKENIZED INVENTORY SEARCH WITH FILTER TABS
+  // ⚡ FUZZY + HINGLISH + RELEVANCE-RANKED INVENTORY SEARCH WITH FILTER TABS
+  const inventoryFuse = useMemo(() => {
+    const fusePool = safeInventory.length > 3500 ? safeInventory.slice(0, 3500) : safeInventory;
+    return new Fuse(fusePool, {
+      keys: [
+        { name: 'product.name', weight: 0.45 },
+        { name: 'product.brand', weight: 0.2 },
+        { name: 'product.qnty', weight: 0.12 },
+        { name: 'product.searchTags', weight: 0.13 },
+        { name: 'product.category', weight: 0.05 },
+        { name: 'product.subCategory', weight: 0.05 },
+        { name: 'product.barcode', weight: 0.2 },
+      ],
+      threshold: 0.36,
+      ignoreLocation: true,
+    });
+  }, [safeInventory]);
+
   const filteredInventory = useMemo(() => {
     let list = safeInventory;
     if (inventoryFilter === 'featured') {
@@ -378,15 +486,54 @@ export default function InventoryTab({
       list = list.filter(i => !i.inStock);
     }
 
-    if (!appliedSearch.trim()) return list;
+    const rawQ = deferredInventorySearch.trim();
+    if (!rawQ) return list;
 
-    const tokens = appliedSearch.toLowerCase().trim().split(/\s+/);
-    return list.filter(item => {
+    const { cleanString, tokens } = cleanAndStemQuery(rawQ);
+    const expandedTokens = expandQueryTokens(tokens);
+    const categoryIntent = detectCategoryIntent(tokens);
+
+    const scored = [];
+    const seenIds = new Set();
+
+    // 1. Exact, stemmed, pack-size, Hinglish synonym & category-intent scoring
+    for (const item of list) {
       const p = item.product;
-      const text = `${p.name || ''} ${p.brand || ''} ${p.category || ''} ${p.barcode || ''} ${Array.isArray(p.searchTags) ? p.searchTags.join(' ') : (p.searchTags || '')}`.toLowerCase();
-      return tokens.every(t => text.includes(t));
+      const score = scoreProduct(
+        { ...p, inStock: item.inStock, isFeatured: item.isFeatured },
+        rawQ,
+        tokens,
+        expandedTokens,
+        categoryIntent
+      );
+      if (score > 0) {
+        seenIds.add(String(p._id));
+        scored.push({ item, score });
+      }
+    }
+
+    // 2. Fuzzy typo tolerance fallback via Fuse.js (e.g. "magi", "colgat", "buiscuit")
+    if (scored.length < 15 && rawQ.length >= 2 && inventoryFuse) {
+      const fuseResults = inventoryFuse.search(cleanString || rawQ);
+      for (const r of fuseResults) {
+        const invItem = r.item;
+        const pid = invItem?.product?._id ? String(invItem.product._id) : '';
+        if (!pid || seenIds.has(pid)) continue;
+        if (inventoryFilter === 'featured' && !invItem.isFeatured) continue;
+        if (inventoryFilter === 'outOfStock' && invItem.inStock) continue;
+        seenIds.add(pid);
+        const fuzzyScore = Math.max(1, Math.round((1 - (r.score || 0.4)) * 45) + (invItem.inStock ? 20 : 0));
+        scored.push({ item: invItem, score: fuzzyScore });
+      }
+    }
+
+    scored.sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return (a.item.product?.name || '').localeCompare(b.item.product?.name || '');
     });
-  }, [safeInventory, inventoryFilter, appliedSearch]);
+
+    return scored.map(s => s.item);
+  }, [safeInventory, inventoryFilter, deferredInventorySearch, inventoryFuse]);
 
   const featuredCount = useMemo(() => safeInventory.filter(i => i.isFeatured).length, [safeInventory]);
   const outOfStockCount = useMemo(() => safeInventory.filter(i => !i.inStock).length, [safeInventory]);
@@ -877,7 +1024,6 @@ export default function InventoryTab({
                 onClick={() => {
                   setInventoryFilter('all');
                   setSearchInventoryInput('loose');
-                  setAppliedSearch('loose');
                   toast('Filtering Loose / Unpacked items');
                 }}
                 style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#fff', color: '#334155', fontWeight: 700, fontSize: '0.76rem', cursor: 'pointer' }}
@@ -1048,7 +1194,7 @@ export default function InventoryTab({
                       if (canEditMrp && handleGlobalMrpUpdate && scanMrpInput !== "" && Number(scanMrpInput) !== Number(scanResult.masterItem?.mrp)) {
                         await handleGlobalMrpUpdate(scanResult.masterItem._id, scanMrpInput);
                       }
-                      await handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput || scanMrpInput || scanResult.masterItem.mrp, true);
+                      await handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput || scanMrpInput || scanResult.masterItem.mrp, true, undefined, undefined, scanResult.masterItem);
                       if (onInventoryRefresh) await onInventoryRefresh();
                       setScanResult(null);
                       setBarcodeInput('');
@@ -1063,7 +1209,7 @@ export default function InventoryTab({
                     if (canEditMrp && handleGlobalMrpUpdate && scanMrpInput !== "" && Number(scanMrpInput) !== Number(scanResult.masterItem?.mrp)) {
                       await handleGlobalMrpUpdate(scanResult.masterItem._id, scanMrpInput);
                     }
-                    await handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput || scanMrpInput || scanResult.masterItem.mrp, true);
+                    await handleInventoryUpdate(scanResult.masterItem._id, scanPriceInput || scanMrpInput || scanResult.masterItem.mrp, true, undefined, undefined, scanResult.masterItem);
                     if (onInventoryRefresh) await onInventoryRefresh();
                     setScanResult(null);
                     setBarcodeInput('');
@@ -1446,10 +1592,19 @@ export default function InventoryTab({
         {isAddProductsOpen && (
           <div style={{ padding: '16px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px', gap: '10px', flexWrap: 'wrap' }}>
-              <div style={{ fontSize: '0.85rem', color: '#0369a1', fontWeight: '700' }}>
-                {searchMaster.trim()
-                  ? `Showing ${displayedAvailable.length} of ${filteredMissingTotal} matching unadded items`
-                  : `Showing ${displayedAvailable.length} of ${remainingCatalogCount} remaining catalog items`}
+              <div style={{ fontSize: '0.85rem', color: '#0369a1', fontWeight: '700', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span>
+                  {searchMaster.trim()
+                    ? (loadedMasterQuery === searchMaster.trim()
+                        ? `Showing ${displayedAvailable.length} of ${filteredMissingTotal} matching unadded items`
+                        : `Showing ${displayedAvailable.length} instant matches…`)
+                    : `Showing ${displayedAvailable.length} of ${remainingCatalogCount} remaining catalog items`}
+                </span>
+                {isLoadingAvailable && displayedAvailable.length > 0 && (
+                  <span style={{ fontSize: '0.75rem', color: '#0284c7', backgroundColor: '#e0f2fe', padding: '2px 8px', borderRadius: '999px' }}>
+                    ⏳ Searching full catalog...
+                  </span>
+                )}
               </div>
 
               {/* ⚡ THE BULK IMPORT BUTTON ⚡ */}
@@ -1475,15 +1630,27 @@ export default function InventoryTab({
             </div>
 
             {/* Search Master Catalog */}
-            <input
-              type="text"
-              placeholder="🔍 Search remaining master catalog (e.g., Milk, Lay's)..."
-              value={searchMaster}
-              onChange={(e) => setSearchMaster(e.target.value)}
-              style={searchInputStyle}
-            />
+            <div style={{ position: 'relative' }}>
+              <input
+                type="text"
+                placeholder="🔍 Search catalog by name, brand, size (500ml), Hindi word (doodh, haldi)..."
+                value={searchMaster}
+                onChange={(e) => setSearchMaster(e.target.value)}
+                style={{ ...searchInputStyle, paddingRight: searchMaster ? '36px' : '14px' }}
+              />
+              {searchMaster && (
+                <button
+                  type="button"
+                  onClick={() => setSearchMaster('')}
+                  aria-label="Clear catalog search"
+                  style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', fontSize: '1rem', cursor: 'pointer', padding: '4px' }}
+                >
+                  ✕
+                </button>
+              )}
+            </div>
 
-            {isLoadingAvailable ? (
+            {isLoadingAvailable && displayedAvailable.length === 0 ? (
               <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '30px 10px', gap: '10px', color: '#0284c7' }}>
                 <div className="pio-spinner" style={{ width: '28px', height: '28px', border: '3px solid #bae6fd', borderTopColor: '#0284c7', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
                 <span style={{ fontSize: '0.88rem', fontWeight: '600' }}>Loading remaining products...</span>
@@ -1545,7 +1712,7 @@ export default function InventoryTab({
                                 });
                                 setAddingId(null);
                                 setTempPrice("");
-                                await handleInventoryUpdate(m._id, priceToSave, true);
+                                await handleInventoryUpdate(m._id, priceToSave, true, undefined, undefined, m);
                                 if (onInventoryRefresh) onInventoryRefresh();
                               }}
                               style={{ flex: 1, padding: '6px', backgroundColor: '#0284c7', color: 'white', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>
@@ -1628,7 +1795,7 @@ export default function InventoryTab({
       {/* 🏷️ FILTER PILLS FOR FAST GROUPING & FEATURED OVERVIEW */}
       <div style={{ display: 'flex', gap: '8px', marginBottom: '15px', overflowX: 'auto', paddingBottom: '4px' }}>
         <button
-          onClick={() => { setInventoryFilter('all'); setSearchInventoryInput(''); setAppliedSearch(''); }}
+          onClick={() => { setInventoryFilter('all'); setSearchInventoryInput(''); }}
           style={{
             padding: '8px 14px',
             borderRadius: '20px',
@@ -1644,7 +1811,7 @@ export default function InventoryTab({
           📦 All Items ({safeInventory.length})
         </button>
         <button
-          onClick={() => { setInventoryFilter('featured'); setSearchInventoryInput(''); setAppliedSearch(''); }}
+          onClick={() => { setInventoryFilter('featured'); setSearchInventoryInput(''); }}
           style={{
             padding: '8px 14px',
             borderRadius: '20px',
@@ -1661,7 +1828,7 @@ export default function InventoryTab({
           ⭐ Featured Picks ({featuredCount})
         </button>
         <button
-          onClick={() => { setInventoryFilter('outOfStock'); setSearchInventoryInput(''); setAppliedSearch(''); }}
+          onClick={() => { setInventoryFilter('outOfStock'); setSearchInventoryInput(''); }}
           style={{
             padding: '8px 14px',
             borderRadius: '20px',
@@ -1685,18 +1852,19 @@ export default function InventoryTab({
         </div>
       )}
 
-      {/* Search Current Inventory with Dedicated Search & Clear Buttons */}
+      {/* Live Instant Search in Current Inventory */}
       <div style={{ display: 'flex', gap: '8px', marginBottom: '12px' }}>
         <div style={{ position: 'relative', flex: 1 }}>
           <input
+            ref={inventorySearchInputRef}
             type="text"
-            placeholder={`Search in ${inventoryFilter === 'featured' ? 'Featured Picks' : inventoryFilter === 'outOfStock' ? 'Out of Stock' : 'Store'}...`}
+            placeholder={`Search in ${inventoryFilter === 'featured' ? 'Featured Picks' : inventoryFilter === 'outOfStock' ? 'Out of Stock' : 'Store'} (name, brand, 500ml, Hindi, barcode)...`}
             value={searchInventoryInput}
             onChange={(e) => setSearchInventoryInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
-                setAppliedSearch(searchInventoryInput.trim());
                 setVisibleCount(30);
+                e.currentTarget.blur();
               }
             }}
             style={{ ...searchInputStyle, paddingRight: searchInventoryInput ? '36px' : '14px', marginBottom: 0 }}
@@ -1706,9 +1874,10 @@ export default function InventoryTab({
               type="button"
               onClick={() => {
                 setSearchInventoryInput('');
-                setAppliedSearch('');
                 setVisibleCount(30);
+                inventorySearchInputRef.current?.focus();
               }}
+              aria-label="Clear inventory search"
               style={{ position: 'absolute', right: '10px', top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', color: '#94a3b8', fontSize: '1rem', cursor: 'pointer', padding: '4px' }}
             >
               ✕
@@ -1719,8 +1888,8 @@ export default function InventoryTab({
         <button
           type="button"
           onClick={() => {
-            setAppliedSearch(searchInventoryInput.trim());
             setVisibleCount(30);
+            inventorySearchInputRef.current?.focus();
           }}
           style={{
             padding: '0 16px',
@@ -1741,10 +1910,10 @@ export default function InventoryTab({
         </button>
       </div>
 
-      {appliedSearch && (
+      {deferredInventorySearch.trim() && (
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#e0f2fe', padding: '6px 12px', borderRadius: '8px', marginBottom: '12px', fontSize: '0.82rem', color: '#0369a1', fontWeight: '700' }}>
-          <span>Search results for "{appliedSearch}" ({filteredInventory.length} matching)</span>
-          <button onClick={() => { setSearchInventoryInput(''); setAppliedSearch(''); }} style={{ background: 'none', border: 'none', color: '#0284c7', cursor: 'pointer', fontWeight: '800', textDecoration: 'underline' }}>
+          <span>Search results for "{deferredInventorySearch.trim()}" ({filteredInventory.length} matching)</span>
+          <button onClick={() => setSearchInventoryInput('')} style={{ background: 'none', border: 'none', color: '#0284c7', cursor: 'pointer', fontWeight: '800', textDecoration: 'underline' }}>
             Show All
           </button>
         </div>
@@ -1758,10 +1927,10 @@ export default function InventoryTab({
       ) : filteredInventory.length === 0 ? (
         <div style={{ textAlign: 'center', padding: '40px 20px', backgroundColor: 'white', borderRadius: '16px', color: '#64748b', fontWeight: '600' }}>
           <div style={{ fontSize: '2rem', marginBottom: '10px' }}>🔍</div>
-          <div>No items match your {appliedSearch ? 'search query' : 'selected filter'}.</div>
-          {(inventoryFilter !== 'all' || appliedSearch) && (
+          <div>No items match your {deferredInventorySearch.trim() ? 'search query' : 'selected filter'}.</div>
+          {(inventoryFilter !== 'all' || deferredInventorySearch.trim()) && (
             <button
-              onClick={() => { setInventoryFilter('all'); setSearchInventoryInput(''); setAppliedSearch(''); }}
+              onClick={() => { setInventoryFilter('all'); setSearchInventoryInput(''); }}
               style={{ marginTop: '12px', padding: '8px 16px', backgroundColor: '#f1f5f9', border: '1px solid #cbd5e1', borderRadius: '8px', cursor: 'pointer', fontWeight: '700', fontSize: '0.85rem' }}
             >
               View All Items
