@@ -82,8 +82,8 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES, prod
   };
 
   const handleEditImageUpload = async (e) => {
-    const file = e.target.files?.[0];
-    e.target.value = '';
+    const inputEl = e.target;
+    const file = inputEl.files?.[0];
     if (!file) return;
     setIsUploadingEditImg(true);
     try {
@@ -94,6 +94,7 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES, prod
       console.error(err);
       toast(err.message || 'Image upload failed', 'error');
     } finally {
+      inputEl.value = '';
       setIsUploadingEditImg(false);
     }
   };

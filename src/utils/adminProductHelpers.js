@@ -2,6 +2,67 @@ import * as XLSX from 'xlsx';
 import { adminFetch } from './api.js';
 
 /**
+ * Compress/resize a desktop image in memory (max 1000px, WebP/JPEG) so large
+ * photos or OneDrive-synced files never fail Multer's 8 MB limit or drop
+ * mid-stream during upload. Falls back to an in-memory copy if decoding fails.
+ */
+async function prepareImageForUpload(file, maxSize = 1000) {
+  const safeNameBase = String(file.name || 'product').replace(/\.[^.]+$/, '') || 'product';
+  try {
+    const dataUrl = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Could not read selected image file'));
+      reader.onload = (ev) => resolve(ev.target.result);
+      reader.readAsDataURL(file);
+    });
+
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onerror = () => reject(new Error('Could not decode image'));
+      el.onload = () => resolve(el);
+      el.src = dataUrl;
+    });
+
+    let { width, height } = img;
+    if (width > height) {
+      if (width > maxSize) {
+        height = Math.round((height * maxSize) / width);
+        width = maxSize;
+      }
+    } else if (height > maxSize) {
+      width = Math.round((width * maxSize) / height);
+      height = maxSize;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, width);
+    canvas.height = Math.max(1, height);
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    const blob =
+      (await new Promise((res) => canvas.toBlob(res, 'image/webp', 0.9))) ||
+      (await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.88)));
+
+    if (blob) {
+      const ext = blob.type === 'image/webp' ? 'webp' : 'jpg';
+      return new File([blob], `${safeNameBase}.${ext}`, {
+        type: blob.type,
+        lastModified: Date.now(),
+      });
+    }
+  } catch {
+    // Fallback below if browser cannot decode (e.g. HEIC)
+  }
+
+  const buffer = await file.arrayBuffer();
+  return new File([buffer], file.name || `${safeNameBase}.jpg`, {
+    type: file.type || 'image/jpeg',
+    lastModified: Date.now(),
+  });
+}
+
+/**
  * Upload an image file from desktop to Cloudinary via the backend admin endpoint.
  * Returns the hosted Cloudinary URL.
  */
@@ -11,17 +72,30 @@ export async function uploadAdminProductImage(file) {
     throw new Error('Please select a valid image file (PNG, JPG, WebP, etc.)');
   }
 
-  const formData = new FormData();
-  formData.append('image', file);
+  const preparedFile = await prepareImageForUpload(file);
+  if (preparedFile.size > 7.5 * 1024 * 1024) {
+    throw new Error('Image is still over 7.5 MB after compression. Please pick a smaller image.');
+  }
 
-  const res = await adminFetch('/master-products/upload-image', {
-    method: 'POST',
-    body: formData,
-  });
+  const formData = new FormData();
+  formData.append('image', preparedFile, preparedFile.name);
+
+  let res;
+  try {
+    res = await adminFetch('/master-products/upload-image', {
+      method: 'POST',
+      body: formData,
+    });
+  } catch (err) {
+    const kb = Math.max(1, Math.round(preparedFile.size / 1024));
+    throw new Error(
+      `Upload connection failed (${kb} KB). Please check your internet or backend server and try again.`
+    );
+  }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data?.url) {
-    throw new Error(data?.error || 'Failed to upload image to Cloudinary');
+    throw new Error(data?.error || `Failed to upload image (HTTP ${res.status})`);
   }
 
   return data.url;

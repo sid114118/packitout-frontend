@@ -171,8 +171,8 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
   }, [products, catalogSearch, catalogCategory]);
 
   const handleMainImageUpload = async (e) => {
-    const imgFile = e.target.files?.[0];
-    e.target.value = '';
+    const inputEl = e.target;
+    const imgFile = inputEl.files?.[0];
     if (!imgFile) return;
     setIsUploadingMainImg(true);
     try {
@@ -183,6 +183,7 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
       console.error(err);
       toast(err.message || 'Image upload failed', 'error');
     } finally {
+      inputEl.value = '';
       setIsUploadingMainImg(false);
     }
   };
