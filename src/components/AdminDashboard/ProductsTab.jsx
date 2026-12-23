@@ -4,6 +4,7 @@ import { cdnImage, handleImageError } from '../../utils/cloudinaryUrl.js';
 import { adminFetch } from '../../utils/api.js';
 import { uploadAdminProductImage } from '../../utils/adminProductHelpers.js';
 import SubCategorySelect from '../ui/SubCategorySelect.jsx';
+import BrandSelect from '../ui/BrandSelect.jsx';
 
 export default function ProductsTab({ products, form, setForm, handleProductSubmit, isSavingProduct = false, CATEGORIES, editingProductId, startEditingProduct, cancelEdit, onProductsChanged }) {
   const toast = useToast();
@@ -279,7 +280,14 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
         <h4 style={{ color: '#10b981', marginTop: 0, borderBottom: '1px solid #e2e8f0', paddingBottom: '10px' }}>1. Basic Information</h4>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '15px', marginBottom: '20px' }}>
           <input required type="text" placeholder="Product Name (e.g., Maggi Masala)" value={form.name || ""} onChange={e => setForm({ ...form, name: e.target.value })} style={inputStyle} />
-          <input required type="text" placeholder="Brand (e.g., Nestle)" value={form.brand || ""} onChange={e => setForm({ ...form, brand: e.target.value })} style={inputStyle} />
+          <BrandSelect
+            required
+            value={form.brand || ""}
+            onChange={(val) => setForm({ ...form, brand: val })}
+            products={products}
+            style={inputStyle}
+            placeholder="Brand (e.g., Nestle)"
+          />
           <select required value={form.category || ""} onChange={e => setForm({ ...form, category: e.target.value })} style={inputStyle}>
             <option value="">Select Category</option>
             {CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}

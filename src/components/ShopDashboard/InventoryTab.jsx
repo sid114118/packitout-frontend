@@ -11,6 +11,7 @@ import {
 } from '../../utils/grocerySearchEngine.js';
 import CameraBarcodeModal from './CameraBarcodeModal.jsx';
 import SubCategorySelect from '../ui/SubCategorySelect.jsx';
+import BrandSelect from '../ui/BrandSelect.jsx';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
 
@@ -1461,7 +1462,13 @@ export default function InventoryTab({
             <form onSubmit={handleSubmitAdminCatalogRequest} style={{ marginTop: '14px', display: 'flex', flexDirection: 'column', gap: '10px', backgroundColor: '#fff', padding: '14px', borderRadius: '12px', border: '1px solid #ccfbf1' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(160px, 1fr))', gap: '10px' }}>
                 <input required type="text" placeholder="Product Name *" value={adminReqForm.name} onChange={e => setAdminReqForm({ ...adminReqForm, name: e.target.value })} style={searchInputStyle} />
-                <input type="text" placeholder="Brand (e.g. Britannia)" value={adminReqForm.brand} onChange={e => setAdminReqForm({ ...adminReqForm, brand: e.target.value })} style={searchInputStyle} />
+                <BrandSelect
+                  value={adminReqForm.brand}
+                  onChange={(val) => setAdminReqForm({ ...adminReqForm, brand: val })}
+                  products={masterCatalog}
+                  style={searchInputStyle}
+                  placeholder="Brand (e.g. Britannia)"
+                />
                 <select value={adminReqForm.category} onChange={e => setAdminReqForm({ ...adminReqForm, category: e.target.value })} style={searchInputStyle}>
                   <option value="">Select Category</option>
                   {REQUEST_CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}
@@ -1595,7 +1602,14 @@ export default function InventoryTab({
             <form onSubmit={handleCreateMasterProduct} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: '10px' }}>
                 <input required type="text" placeholder="Name (e.g. Local Bread)" value={newProductForm.name} onChange={e => setNewProductForm({ ...newProductForm, name: e.target.value })} style={searchInputStyle} />
-                <input required type="text" placeholder="Brand" value={newProductForm.brand} onChange={e => setNewProductForm({ ...newProductForm, brand: e.target.value })} style={searchInputStyle} />
+                <BrandSelect
+                  required
+                  value={newProductForm.brand}
+                  onChange={(val) => setNewProductForm({ ...newProductForm, brand: val })}
+                  products={masterCatalog}
+                  style={searchInputStyle}
+                  placeholder="Brand"
+                />
                 <select required value={newProductForm.category} onChange={e => setNewProductForm({ ...newProductForm, category: e.target.value })} style={searchInputStyle}>
                   <option value="">Select Category</option>
                   {CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}

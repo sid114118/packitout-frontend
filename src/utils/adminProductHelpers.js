@@ -336,3 +336,124 @@ export function getSubCategoriesForCategory(category, products = []) {
   return result;
 }
 
+const DEFAULT_POPULAR_BRANDS = [
+  'Amul', 'Dabur', 'Britannia', 'Haldiram', 'Patanjali', 'Nivea', 'Cadbury',
+  'Colgate', 'Himalaya', 'Nestle', 'ITC', 'Parle', 'Godrej', 'Everest', 'MDH',
+  'Tata', 'Dettol', 'Dove', "Pond's", 'Boroplus', 'Vaseline', 'Garnier',
+  'Coca-Cola', 'Pepsi', 'Maggi', "Kellogg's", "Hershey's", 'Saffola',
+  'Fortune', 'Aashirvaad', 'Sunfeast', 'Lays', 'Kurkure', 'Gillette',
+];
+
+export function normalizeBrandKey(brand = '') {
+  return String(brand || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/**
+ * Extract unique canonical brands from the catalog, collapsing casing and
+ * punctuation variants (e.g. "Pond's" / "Ponds" / "POND'S") into the most
+ * common spelling.
+ */
+export function extractBrandsFromProducts(products = []) {
+  const groups = new Map(); // normKey -> { variants: Map<string, number>, total: number }
+
+  for (const p of products || []) {
+    const raw = String(p?.brand || '').trim();
+    if (!raw) continue;
+    const key = normalizeBrandKey(raw);
+    if (!key) continue;
+    let group = groups.get(key);
+    if (!group) {
+      group = { variants: new Map(), total: 0 };
+      groups.set(key, group);
+    }
+    group.variants.set(raw, (group.variants.get(raw) || 0) + 1);
+    group.total += 1;
+  }
+
+  for (const fallback of DEFAULT_POPULAR_BRANDS) {
+    const key = normalizeBrandKey(fallback);
+    if (!groups.has(key)) {
+      const variants = new Map([[fallback, 0]]);
+      groups.set(key, { variants, total: 0 });
+    }
+  }
+
+  const list = [];
+  for (const [normKey, group] of groups.entries()) {
+    // Pick most frequent spelling; tie-break preferring mixed/title case over ALL CAPS
+    let bestName = '';
+    let bestCount = -1;
+    for (const [variant, cnt] of group.variants.entries()) {
+      const isAllCaps = variant === variant.toUpperCase() && /[A-Z]/.test(variant);
+      const bestIsAllCaps = bestName === bestName.toUpperCase() && /[A-Z]/.test(bestName);
+      if (cnt > bestCount || (cnt === bestCount && bestIsAllCaps && !isAllCaps)) {
+        bestName = variant;
+        bestCount = cnt;
+      }
+    }
+    list.push({ name: bestName, count: group.total, normKey });
+  }
+
+  list.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  return list;
+}
+
+function levenshtein(a, b) {
+  if (a === b) return 0;
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  const prev = new Array(n + 1);
+  const curr = new Array(n + 1);
+  for (let j = 0; j <= n; j += 1) prev[j] = j;
+  for (let i = 1; i <= m; i += 1) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j += 1) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= n; j += 1) prev[j] = curr[j];
+  }
+  return prev[n];
+}
+
+/**
+ * Detect if the typed brand closely matches an existing canonical brand
+ * (casing/punctuation variant or minor spelling mistake).
+ */
+export function findSimilarBrandSuggestion(input = '', brandEntries = []) {
+  const trimmed = String(input || '').trim();
+  if (!trimmed || brandEntries.length === 0) return null;
+
+  // Already an exact match
+  if (brandEntries.some((b) => b.name === trimmed)) return null;
+
+  const key = normalizeBrandKey(trimmed);
+  if (!key) return null;
+
+  const exactNorm = brandEntries.find((b) => b.normKey === key);
+  if (exactNorm) {
+    return { name: exactNorm.name, reason: 'variant' };
+  }
+
+  if (key.length < 3) return null;
+  const maxDist = key.length >= 5 ? 2 : 1;
+  let best = null;
+  let bestDist = Infinity;
+
+  for (const entry of brandEntries) {
+    if (Math.abs(entry.normKey.length - key.length) > maxDist) continue;
+    const dist = levenshtein(key, entry.normKey);
+    if (dist > 0 && dist <= maxDist) {
+      if (dist < bestDist || (dist === bestDist && entry.count > (best?.count || 0))) {
+        best = entry;
+        bestDist = dist;
+      }
+    }
+  }
+
+  return best ? { name: best.name, reason: 'typo' } : null;
+}
+
+

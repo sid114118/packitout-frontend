@@ -4,6 +4,7 @@ import { useToast, usePrompt } from '../../ui/DialogProvider.jsx';
 import { cdnImage, handleImageError } from '../../utils/cloudinaryUrl.js';
 import { uploadAdminProductImage, exportRequestsToExcel } from '../../utils/adminProductHelpers.js';
 import SubCategorySelect from '../ui/SubCategorySelect.jsx';
+import BrandSelect from '../ui/BrandSelect.jsx';
 
 const DEFAULT_CATEGORIES = [
   "Breakfast Cereals", "Dairy,Bread & Eggs", "Fruits & Veg", "Atta & Rice", "Dal & Pulses",
@@ -445,7 +446,13 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES, prod
                         </div>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: '10px' }}>
                           <input required type="text" placeholder="Product Name *" value={editForm.name} onChange={e => setEditForm({ ...editForm, name: e.target.value })} style={inputStyle} />
-                          <input type="text" placeholder="Brand" value={editForm.brand} onChange={e => setEditForm({ ...editForm, brand: e.target.value })} style={inputStyle} />
+                          <BrandSelect
+                            value={editForm.brand}
+                            onChange={(val) => setEditForm({ ...editForm, brand: val })}
+                            products={products}
+                            style={inputStyle}
+                            placeholder="Brand (Search or add)"
+                          />
                           <select value={editForm.category} onChange={e => setEditForm({ ...editForm, category: e.target.value })} style={inputStyle}>
                             <option value="">Select Category</option>
                             {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
