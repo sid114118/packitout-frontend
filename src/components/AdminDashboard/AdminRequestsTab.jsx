@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { adminFetch } from '../../utils/api.js';
 import { useToast, usePrompt } from '../../ui/DialogProvider.jsx';
-import { cdnImage } from '../../utils/cloudinaryUrl.js';
+import { cdnImage, handleImageError } from '../../utils/cloudinaryUrl.js';
+import { uploadAdminProductImage, exportRequestsToExcel } from '../../utils/adminProductHelpers.js';
 
 const DEFAULT_CATEGORIES = [
   "Breakfast Cereals", "Dairy,Bread & Eggs", "Fruits & Veg", "Atta & Rice", "Dal & Pulses",
@@ -26,6 +27,8 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES }) {
   const [editingId, setEditingId] = useState(null);
   const [editForm, setEditForm] = useState({});
   const [processingId, setProcessingId] = useState(null);
+  const [isUploadingEditImg, setIsUploadingEditImg] = useState(false);
+  const [exportScope, setExportScope] = useState('pending_shop');
 
   const fetchAll = async () => {
     setLoading(true);
@@ -61,6 +64,7 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES }) {
 
   const startEdit = (req) => {
     setEditingId(req._id);
+    setIsUploadingEditImg(false);
     setEditForm({
       name: req.name || '',
       brand: req.brand || '',
@@ -73,6 +77,42 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES }) {
       image: req.image || '',
       searchTags: '',
     });
+  };
+
+  const handleEditImageUpload = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setIsUploadingEditImg(true);
+    try {
+      const url = await uploadAdminProductImage(file);
+      setEditForm((prev) => ({ ...prev, image: url }));
+      toast('✅ Image uploaded to Cloudinary!');
+    } catch (err) {
+      console.error(err);
+      toast(err.message || 'Image upload failed', 'error');
+    } finally {
+      setIsUploadingEditImg(false);
+    }
+  };
+
+  const handleExportExcel = (overrideScope = null) => {
+    const scope = overrideScope || exportScope;
+    try {
+      const count = exportRequestsToExcel({
+        shopRequests: catalogRequests,
+        customerRequests,
+        scope,
+      });
+      if (!count) {
+        toast('No matching requests to export.', 'warn');
+        return;
+      }
+      toast(`📥 Exported ${count} request${count === 1 ? '' : 's'} to Excel!`);
+    } catch (err) {
+      console.error(err);
+      toast('Failed to generate Excel file.', 'error');
+    }
   };
 
   const handleApprove = async (req, customBody = null) => {
@@ -187,13 +227,72 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES }) {
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={fetchAll}
-          style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#fff', fontWeight: 800, cursor: 'pointer', color: '#334155' }}
-        >
-          🔄 Refresh
-        </button>
+        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          {section === 'shop_catalog' ? (
+            <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <select
+                value={exportScope}
+                onChange={(e) => setExportScope(e.target.value)}
+                aria-label="Excel export scope"
+                style={{
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  backgroundColor: '#fff',
+                  fontWeight: 700,
+                  fontSize: '0.84rem',
+                  color: '#334155',
+                  cursor: 'pointer',
+                }}
+              >
+                <option value="pending_shop">Pending Shop Requests ({pendingShopCount})</option>
+                <option value="all_shop">All Shop Requests ({catalogRequests.length})</option>
+                <option value="approved_shop">Approved Shop Requests</option>
+                <option value="rejected_shop">Rejected Shop Requests</option>
+                <option value="all_combined">All (Shop + Customer Sheets)</option>
+              </select>
+              <button
+                type="button"
+                onClick={() => handleExportExcel()}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  backgroundColor: '#15803d',
+                  color: '#fff',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                📥 Export Excel
+              </button>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleExportExcel('customer_only')}
+              style={{
+                padding: '8px 14px',
+                borderRadius: '8px',
+                border: 'none',
+                backgroundColor: '#15803d',
+                color: '#fff',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              📥 Export Excel ({customerRequests.length})
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={fetchAll}
+            style={{ padding: '8px 14px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#fff', fontWeight: 800, cursor: 'pointer', color: '#334155' }}
+          >
+            🔄 Refresh
+          </button>
+        </div>
       </div>
 
       {section === 'shop_catalog' ? (
@@ -355,15 +454,63 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES }) {
                           <input type="text" placeholder="Pack Size (e.g. 100g)" value={editForm.qnty} onChange={e => setEditForm({ ...editForm, qnty: e.target.value })} style={inputStyle} />
                           <input type="text" placeholder="Barcode" value={editForm.barcode} onChange={e => setEditForm({ ...editForm, barcode: e.target.value })} style={inputStyle} />
                           <input type="text" placeholder="Emoji" value={editForm.emoji} onChange={e => setEditForm({ ...editForm, emoji: e.target.value })} style={inputStyle} />
-                          <input type="text" placeholder="Image URL" value={editForm.image} onChange={e => setEditForm({ ...editForm, image: e.target.value })} style={inputStyle} />
                           <input type="text" placeholder="Search Tags (comma separated)" value={editForm.searchTags} onChange={e => setEditForm({ ...editForm, searchTags: e.target.value })} style={inputStyle} />
                         </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '10px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+                          {editForm.image ? (
+                            <div style={{ position: 'relative', width: '48px', height: '48px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
+                              <img src={cdnImage(editForm.image, 120)} onError={handleImageError} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                            </div>
+                          ) : null}
+                          <input
+                            type="text"
+                            placeholder="Image URL (Optional — or upload from desktop)"
+                            value={editForm.image}
+                            onChange={e => setEditForm({ ...editForm, image: e.target.value })}
+                            style={{ ...inputStyle, flex: '1 1 220px' }}
+                          />
+                          <label
+                            style={{
+                              cursor: isUploadingEditImg ? 'wait' : 'pointer',
+                              padding: '9px 14px',
+                              backgroundColor: isUploadingEditImg ? '#94a3b8' : '#0f766e',
+                              color: '#fff',
+                              borderRadius: '8px',
+                              fontSize: '0.84rem',
+                              fontWeight: 800,
+                              whiteSpace: 'nowrap',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                            }}
+                          >
+                            {isUploadingEditImg ? '⏳ Uploading...' : '📁 Upload from Desktop'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              onChange={handleEditImageUpload}
+                              disabled={isUploadingEditImg || isBusy}
+                              style={{ display: 'none' }}
+                            />
+                          </label>
+                          {editForm.image && (
+                            <button
+                              type="button"
+                              onClick={() => setEditForm({ ...editForm, image: '' })}
+                              disabled={isUploadingEditImg}
+                              title="Remove image"
+                              style={{ padding: '9px 10px', backgroundColor: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: '8px', fontWeight: 800, fontSize: '0.8rem', cursor: 'pointer' }}
+                            >
+                              ✕ Clear
+                            </button>
+                          )}
+                        </div>
                         <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
-                          <button type="button" onClick={() => setEditingId(null)} style={{ padding: '8px 14px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}>
+                          <button type="button" onClick={() => setEditingId(null)} disabled={isUploadingEditImg} style={{ padding: '8px 14px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}>
                             Cancel
                           </button>
-                          <button type="submit" disabled={isBusy} style={{ padding: '8px 16px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: isBusy ? 'wait' : 'pointer' }}>
-                            {isBusy ? 'Saving...' : '✅ Save & Add to Master Catalog'}
+                          <button type="submit" disabled={isBusy || isUploadingEditImg} style={{ padding: '8px 16px', backgroundColor: (isBusy || isUploadingEditImg) ? '#94a3b8' : '#16a34a', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: (isBusy || isUploadingEditImg) ? 'wait' : 'pointer' }}>
+                            {isUploadingEditImg ? 'Uploading Image...' : isBusy ? 'Saving...' : '✅ Save & Add to Master Catalog'}
                           </button>
                         </div>
                       </form>

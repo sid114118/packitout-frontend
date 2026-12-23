@@ -1,7 +1,8 @@
 import React, { useState, useMemo } from 'react';
 import { useToast } from '../../ui/DialogProvider.jsx';
-import { cdnImage } from '../../utils/cloudinaryUrl.js';
+import { cdnImage, handleImageError } from '../../utils/cloudinaryUrl.js';
 import { adminFetch } from '../../utils/api.js';
+import { uploadAdminProductImage } from '../../utils/adminProductHelpers.js';
 
 export default function ProductsTab({ products, form, setForm, handleProductSubmit, isSavingProduct = false, CATEGORIES, editingProductId, startEditingProduct, cancelEdit, onProductsChanged }) {
   const toast = useToast();
@@ -9,6 +10,7 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
   // 🌟 BULK UPLOAD STATES
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
+  const [isUploadingMainImg, setIsUploadingMainImg] = useState(false);
 
   // ⚖️ CREATE VARIANT STATES
   const [variantModalProduct, setVariantModalProduct] = useState(null);
@@ -84,15 +86,7 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
       if (variantForm.useCustomImage) {
         if (variantForm.imageFile) {
           setIsUploadingImage(true);
-          const formData = new FormData();
-          formData.append("image", variantForm.imageFile);
-          const uploadRes = await adminFetch("/master-products/upload-image", {
-            method: "POST",
-            body: formData
-          });
-          const uploadData = await uploadRes.json();
-          if (!uploadRes.ok) throw new Error(uploadData.error || "Failed to upload image");
-          finalImageUrl = uploadData.url;
+          finalImageUrl = await uploadAdminProductImage(variantForm.imageFile);
         } else if (variantForm.customImageUrl.trim()) {
           finalImageUrl = variantForm.customImageUrl.trim();
         }
@@ -173,6 +167,23 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
       return tokens.every(t => hay.includes(t));
     });
   }, [products, catalogSearch, catalogCategory]);
+
+  const handleMainImageUpload = async (e) => {
+    const imgFile = e.target.files?.[0];
+    e.target.value = '';
+    if (!imgFile) return;
+    setIsUploadingMainImg(true);
+    try {
+      const url = await uploadAdminProductImage(imgFile);
+      setForm(prev => ({ ...prev, image: url }));
+      toast('✅ Image uploaded to Cloudinary!');
+    } catch (err) {
+      console.error(err);
+      toast(err.message || 'Image upload failed', 'error');
+    } finally {
+      setIsUploadingMainImg(false);
+    }
+  };
 
   // 🚀 THE BULK UPLOAD HANDLER
   const handleBulkUpload = async () => {
@@ -276,9 +287,57 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
           <input type="text" placeholder="Barcode (e.g., 8901030...)" value={form.barcode || ""} onChange={e => setForm({ ...form, barcode: e.target.value })} style={inputStyle} />
           <input required type="number" placeholder="MRP (₹)" value={form.mrp || ""} onChange={e => setForm({ ...form, mrp: e.target.value })} style={inputStyle} />
           <input required type="text" placeholder="Unit/Quantity (e.g., 70g)" value={form.qnty || ""} onChange={e => setForm({ ...form, qnty: e.target.value })} style={inputStyle} />
-          <input type="text" placeholder="Image URL (Optional)" value={form.image || ""} onChange={e => setForm({ ...form, image: e.target.value })} style={inputStyle} />
           <input type="text" placeholder="Emoji Fallback (e.g., 🍜)" value={form.emoji || ""} onChange={e => setForm({ ...form, emoji: e.target.value })} style={inputStyle} />
           <input type="text" placeholder="Search Tags (comma separated)" value={form.searchTags || ""} onChange={e => setForm({ ...form, searchTags: e.target.value })} style={inputStyle} />
+        </div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
+          {form.image ? (
+            <div style={{ width: '48px', height: '48px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>
+              <img src={cdnImage(form.image, 120)} onError={handleImageError} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+            </div>
+          ) : null}
+          <input
+            type="text"
+            placeholder="Image URL (Optional — or upload from desktop)"
+            value={form.image || ""}
+            onChange={e => setForm({ ...form, image: e.target.value })}
+            style={{ ...inputStyle, flex: '1 1 240px', backgroundColor: '#fff' }}
+          />
+          <label
+            style={{
+              cursor: isUploadingMainImg ? 'wait' : 'pointer',
+              padding: '10px 14px',
+              backgroundColor: isUploadingMainImg ? '#94a3b8' : '#0f766e',
+              color: '#fff',
+              borderRadius: '6px',
+              fontSize: '0.85rem',
+              fontWeight: 'bold',
+              whiteSpace: 'nowrap',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px'
+            }}
+          >
+            {isUploadingMainImg ? '⏳ Uploading...' : '📁 Upload from Desktop'}
+            <input
+              type="file"
+              accept="image/*"
+              onChange={handleMainImageUpload}
+              disabled={isUploadingMainImg || isSavingProduct}
+              style={{ display: 'none' }}
+            />
+          </label>
+          {form.image && (
+            <button
+              type="button"
+              onClick={() => setForm({ ...form, image: "" })}
+              disabled={isUploadingMainImg}
+              title="Clear image"
+              style={{ padding: '10px 12px', backgroundColor: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.85rem', cursor: 'pointer' }}
+            >
+              ✕ Clear
+            </button>
+          )}
         </div>
 
         {/* SECTION 2: Premium Details */}
@@ -335,17 +394,17 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
 
         <button
           type="submit"
-          disabled={isSavingProduct}
+          disabled={isSavingProduct || isUploadingMainImg}
           style={{
             width: '100%',
             padding: '12px',
-            backgroundColor: isSavingProduct ? '#94a3b8' : (editingProductId ? '#3b82f6' : '#10b981'),
+            backgroundColor: (isSavingProduct || isUploadingMainImg) ? '#94a3b8' : (editingProductId ? '#3b82f6' : '#10b981'),
             color: 'white',
             border: 'none',
             borderRadius: '8px',
             fontWeight: 'bold',
             fontSize: '1.1rem',
-            cursor: isSavingProduct ? 'not-allowed' : 'pointer',
+            cursor: (isSavingProduct || isUploadingMainImg) ? 'not-allowed' : 'pointer',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -353,7 +412,9 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
             boxShadow: '0 2px 4px rgba(0,0,0,0.1)'
           }}
         >
-          {isSavingProduct ? (
+          {isUploadingMainImg ? (
+            <span>⏳ Uploading Image to Cloudinary...</span>
+          ) : isSavingProduct ? (
             <>
               <div className="pio-spinner" style={{ width: '18px', height: '18px', border: '2px solid white', borderTopColor: 'transparent', borderRadius: '50%', animation: 'spin 0.8s linear infinite' }} />
               <span>{editingProductId ? "Saving Changes..." : "Saving Product..."}</span>
