@@ -95,6 +95,9 @@ export default function AdminDashboard({ onExit }) {
       if (activeTab === "products") {
         result = await safeArray(await fetch(`${BASE_URL}/master-products`));
         if (!cancelled) setProducts(result);
+      } else if (activeTab === "requests" && products.length === 0) {
+        result = await safeArray(await fetch(`${BASE_URL}/master-products`));
+        if (!cancelled) setProducts(result);
       } else if (activeTab === "shops" || activeTab === "permissions") {
         // GET /shops is admin-gated (used to leak phone/upi/fssai/gst/pan to
         // every unauthenticated visitor). Send the admin token.
@@ -302,7 +305,7 @@ export default function AdminDashboard({ onExit }) {
 
             {activeTab === "complaints" && <ComplaintsTab />}
 
-            {activeTab === "requests" && <AdminRequestsTab CATEGORIES={CATEGORIES} />}
+            {activeTab === "requests" && <AdminRequestsTab CATEGORIES={CATEGORIES} products={products} />}
             {activeTab === "campaigns" && <CampaignsTab adminToken={localStorage.getItem("packitout_admin_token")} />}
             {activeTab === "missed" && <MissedSearchesTab />}
 

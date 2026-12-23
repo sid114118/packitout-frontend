@@ -170,3 +170,169 @@ export function exportRequestsToExcel({
   XLSX.writeFile(wb, filename);
   return totalRows;
 }
+
+const CANONICAL_SUBCATEGORIES = {
+  breakfastcereals: ['Breakfast Cereals', 'Kids Cereals'],
+  dairybreadeggs: [
+    'Milk & Cream',
+    'Bread & Buns',
+    'Butter & Cheese',
+    'Curd & Yogurt',
+    'Paneer & Tofu',
+    'Dairy, Bread & Eggs',
+  ],
+  fruitsveg: ['Fresh Fruits', 'Fresh Vegetables', 'Herbs & Seasonings'],
+  attarice: [
+    'Atta',
+    'Basmati Rice',
+    'Daily Rice',
+    'Besan, Maida & Suji',
+    'Millets',
+    'Poha, Dalia & Sabudana',
+  ],
+  dalpulses: [
+    'Toor (Arhar) Dal',
+    'Moong & Masoor Dal',
+    'Chana Dal & Kala Chana',
+    'Urad Dal',
+    'Rajma & Chole',
+    'Mix Dal & Other Pulses',
+  ],
+  oilgheesalt: [
+    'Cooking Oil',
+    'Refined Oils',
+    'Mustard Oils',
+    'Ghee',
+    'Salt',
+    'Sugar & Jaggery',
+    'Salt & Sugar',
+  ],
+  saucesspreads: [
+    'Ketchup & Tomato Sauces',
+    'Jams & Honey',
+    'Mayonnaise & Dips',
+    'Cooking Sauces',
+    'Sauces & Spreads',
+  ],
+  chipsnamkeen: ['Chips & Crisps', 'Traditional Namkeen', 'Extruded Snacks', 'Snacks'],
+  drinksjuices: ['Soft Drinks & Water', 'Fruit Juices', 'Syrups & Squashes', 'Water & Soda', 'Beverages'],
+  sweetschocolates: [
+    'Chocolates',
+    'Candies & Mints',
+    'Candies & Gums',
+    'Packaged Indian Sweets',
+    'Sweets & Chocolates',
+  ],
+  icecreams: ['Cones & Bars', 'Tubs & Bricks', 'Ice Candies', 'Ice Creams'],
+  teacoffee: ['Tea', 'Tea Leaves & Dust', 'Coffee', 'Green & Herbal Tea', 'Health Drinks'],
+  instantfood: [
+    'Instant Noodles',
+    'Cup Noodles & Pasta',
+    'Noodles & Pasta',
+    'Ready-to-Eat Meals',
+    'Soups',
+    'Frozen Veg & Snacks',
+  ],
+  bakerybiscuits: ['Biscuits', 'Cookies', 'Cakes & Muffins', 'Rusk & Khari', 'Bakery', 'Baking Ingredients'],
+  healthydietsnacks: ['Roasted Snacks', 'Sugar-Free Foods', 'Snacks'],
+  spicescondiments: [
+    'Blended Masalas',
+    'Powdered Spices',
+    'Whole Spices',
+    'Ready Masalas',
+    'Cooking Paste',
+    'Herbs & Seasonings',
+    'Spices',
+  ],
+  dryfruitscereals: [
+    'Almonds & Cashews',
+    'Pistachios Walnuts',
+    'Raisins & Figs',
+    'Dry Fruits & Seeds',
+    'Seeds & Mixes',
+  ],
+  bathbody: [
+    'Soaps & Body Wash',
+    'Bar Soaps',
+    'Handwashes',
+    'Oral Care',
+    'Hair Care',
+    'Skin & Face Care',
+    'Fragrances & Talc',
+    'Bath & Body',
+  ],
+  beautygrooming: [
+    'Skin Care & Lotions',
+    'Hair Care & Oils',
+    "Men's Grooming",
+    'Deodorants & Fragrances',
+    'Makeup & Cosmetics',
+  ],
+  healthpharma: [
+    'OTC Medicines',
+    'Digestives & Antacids',
+    'First Aid',
+    'Energy Sports Drinks',
+    'Health & Pharma',
+  ],
+  cleanersrepellents: [
+    'Surface Cleaners',
+    'Floor & Surface Cleaners',
+    'Toilet Cleaners',
+    'Dishwash',
+    'Laundry Care',
+    'Insect Repellents',
+    'Home Cleaners',
+  ],
+  babycare: ['Diapers & Wipes', 'Baby Food & Formula', 'Baby Skin & Bath', 'Baby Grooming & Soaps', 'Baby Care'],
+  petcare: ['Dog Food', 'Cat Food'],
+  poojaneeds: ['Agarbatti & Dhoop', 'Camphor & Cotton Wicks', 'Pooja Oil & Ghee', 'Pooja Samagri', 'Pooja Essentials'],
+  homeoffice: ['Batteries & Electricals', 'Stationery', 'Disposables & Tissues', 'Shoe Care', 'Home & Office'],
+};
+
+const CATEGORY_ALIASES = {
+  dalspulses: 'dalpulses',
+  attaricedal: 'attarice',
+  masalasspices: 'spicescondiments',
+  softdrinksjuices: 'drinksjuices',
+  chocolatescandies: 'sweetschocolates',
+  dryfruitsnutsseeds: 'dryfruitscereals',
+  pujasamagri: 'poojaneeds',
+};
+
+export function normalizeCategoryKey(cat = '') {
+  const raw = String(cat || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return CATEGORY_ALIASES[raw] || raw;
+}
+
+/**
+ * Return clean, deduplicated subcategory options for a given category,
+ * combining canonical subcategories with any live ones from the catalog.
+ */
+export function getSubCategoriesForCategory(category, products = []) {
+  const catKey = normalizeCategoryKey(category);
+  const seenKeys = new Set();
+  const result = [];
+
+  const addOption = (rawSub) => {
+    const clean = String(rawSub || '').trim();
+    if (!clean) return;
+    const subKey = clean.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!subKey || seenKeys.has(subKey)) return;
+    seenKeys.add(subKey);
+    result.push(clean);
+  };
+
+  if (catKey && CANONICAL_SUBCATEGORIES[catKey]) {
+    CANONICAL_SUBCATEGORIES[catKey].forEach(addOption);
+  }
+
+  for (const p of products || []) {
+    if (!p || !p.subCategory) continue;
+    if (catKey && normalizeCategoryKey(p.category) !== catKey) continue;
+    addOption(p.subCategory);
+  }
+
+  return result;
+}
+

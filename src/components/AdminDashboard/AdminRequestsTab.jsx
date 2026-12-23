@@ -3,6 +3,7 @@ import { adminFetch } from '../../utils/api.js';
 import { useToast, usePrompt } from '../../ui/DialogProvider.jsx';
 import { cdnImage, handleImageError } from '../../utils/cloudinaryUrl.js';
 import { uploadAdminProductImage, exportRequestsToExcel } from '../../utils/adminProductHelpers.js';
+import SubCategorySelect from '../ui/SubCategorySelect.jsx';
 
 const DEFAULT_CATEGORIES = [
   "Breakfast Cereals", "Dairy,Bread & Eggs", "Fruits & Veg", "Atta & Rice", "Dal & Pulses",
@@ -13,7 +14,7 @@ const DEFAULT_CATEGORIES = [
   "Pet Care", "Pooja Needs", "Home & Office"
 ];
 
-export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES }) {
+export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES, products = [] }) {
   const toast = useToast();
   const askForValue = usePrompt();
 
@@ -449,7 +450,14 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES }) {
                             <option value="">Select Category</option>
                             {CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
                           </select>
-                          <input type="text" placeholder="Sub Category" value={editForm.subCategory} onChange={e => setEditForm({ ...editForm, subCategory: e.target.value })} style={inputStyle} />
+                          <SubCategorySelect
+                            category={editForm.category}
+                            value={editForm.subCategory}
+                            onChange={(val) => setEditForm({ ...editForm, subCategory: val })}
+                            products={products}
+                            style={inputStyle}
+                            placeholder="Select Sub Category"
+                          />
                           <input required type="number" step="any" min="0.01" placeholder="MRP (₹) *" value={editForm.mrp} onChange={e => setEditForm({ ...editForm, mrp: e.target.value })} style={inputStyle} />
                           <input type="text" placeholder="Pack Size (e.g. 100g)" value={editForm.qnty} onChange={e => setEditForm({ ...editForm, qnty: e.target.value })} style={inputStyle} />
                           <input type="text" placeholder="Barcode" value={editForm.barcode} onChange={e => setEditForm({ ...editForm, barcode: e.target.value })} style={inputStyle} />

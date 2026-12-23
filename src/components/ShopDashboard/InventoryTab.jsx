@@ -10,6 +10,7 @@ import {
   scoreProduct,
 } from '../../utils/grocerySearchEngine.js';
 import CameraBarcodeModal from './CameraBarcodeModal.jsx';
+import SubCategorySelect from '../ui/SubCategorySelect.jsx';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
 
@@ -1465,6 +1466,14 @@ export default function InventoryTab({
                   <option value="">Select Category</option>
                   {REQUEST_CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}
                 </select>
+                <SubCategorySelect
+                  category={adminReqForm.category}
+                  value={adminReqForm.subCategory}
+                  onChange={(val) => setAdminReqForm({ ...adminReqForm, subCategory: val })}
+                  products={masterCatalog}
+                  style={searchInputStyle}
+                  placeholder="Sub Category (Optional)"
+                />
                 <input required type="number" step="any" min="0.01" placeholder="MRP (₹) *" value={adminReqForm.mrp} onChange={e => setAdminReqForm({ ...adminReqForm, mrp: e.target.value })} style={searchInputStyle} />
                 <input type="text" placeholder="Pack Size (e.g. 100g, 1L)" value={adminReqForm.qnty} onChange={e => setAdminReqForm({ ...adminReqForm, qnty: e.target.value })} style={searchInputStyle} />
                 <div style={{ display: 'flex', gap: '5px', alignItems: 'center' }}>

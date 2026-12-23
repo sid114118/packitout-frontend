@@ -3,6 +3,7 @@ import { useToast } from '../../ui/DialogProvider.jsx';
 import { cdnImage, handleImageError } from '../../utils/cloudinaryUrl.js';
 import { adminFetch } from '../../utils/api.js';
 import { uploadAdminProductImage } from '../../utils/adminProductHelpers.js';
+import SubCategorySelect from '../ui/SubCategorySelect.jsx';
 
 export default function ProductsTab({ products, form, setForm, handleProductSubmit, isSavingProduct = false, CATEGORIES, editingProductId, startEditingProduct, cancelEdit, onProductsChanged }) {
   const toast = useToast();
@@ -283,7 +284,14 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
             <option value="">Select Category</option>
             {CATEGORIES.map(cat => <option key={cat} value={cat}>{cat}</option>)}
           </select>
-          <input type="text" placeholder="Sub Category (e.g., Noodles, Biscuits)" value={form.subCategory || ""} onChange={e => setForm({ ...form, subCategory: e.target.value })} style={inputStyle} />
+          <SubCategorySelect
+            category={form.category || ""}
+            value={form.subCategory || ""}
+            onChange={(val) => setForm({ ...form, subCategory: val })}
+            products={products}
+            style={inputStyle}
+            placeholder="Select Sub Category"
+          />
           <input type="text" placeholder="Barcode (e.g., 8901030...)" value={form.barcode || ""} onChange={e => setForm({ ...form, barcode: e.target.value })} style={inputStyle} />
           <input required type="number" placeholder="MRP (₹)" value={form.mrp || ""} onChange={e => setForm({ ...form, mrp: e.target.value })} style={inputStyle} />
           <input required type="text" placeholder="Unit/Quantity (e.g., 70g)" value={form.qnty || ""} onChange={e => setForm({ ...form, qnty: e.target.value })} style={inputStyle} />
