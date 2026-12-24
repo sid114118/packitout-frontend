@@ -179,6 +179,16 @@ export default function ShopsTab({ shops, shopForm, setShopForm, handleShopSubmi
             <span style={{ fontWeight: 'bold', color: '#166534' }}>🛵 Allow Home Delivery Feature (Admin Verified & Approved)</span>
           </label>
 
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', ...inputStyle, gridColumn: '1 / -1', backgroundColor: shopForm.canUseDeliveryStaff ? '#eff6ff' : '#fff', borderColor: shopForm.canUseDeliveryStaff ? '#2563eb' : '#cbd5e1' }}>
+            <input 
+              type="checkbox" 
+              checked={shopForm.canUseDeliveryStaff || false} 
+              onChange={e => setShopForm({...shopForm, canUseDeliveryStaff: e.target.checked})} 
+              style={{ transform: 'scale(1.2)' }}
+            />
+            <span style={{ fontWeight: 'bold', color: '#1e40af' }}>👥 Allow Delivery Staff & Rider Login Portal (Add Riders, Track Cash & History)</span>
+          </label>
+
           {shopForm.deliveryEnabledByAdmin && (
             <div style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', background: '#f8fafc', padding: '12px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
               <div>
@@ -268,6 +278,7 @@ export default function ShopsTab({ shops, shopForm, setShopForm, handleShopSubmi
           const isTogglingScanner = togglingKey === `${shop._id}_canUseBarcodeScanner`;
           const isTogglingPos = togglingKey === `${shop._id}_canUseCounterPos`;
           const isTogglingDelivery = togglingKey === `${shop._id}_deliveryEnabledByAdmin`;
+          const isTogglingDeliveryStaff = togglingKey === `${shop._id}_canUseDeliveryStaff`;
           const isTogglingCoinRedeem = togglingKey === `${shop._id}_coinsRedeemEnabled`;
           const isTogglingCoinEarn = togglingKey === `${shop._id}_coinsEarnEnabled`;
           return (
@@ -406,6 +417,30 @@ export default function ShopsTab({ shops, shopForm, setShopForm, handleShopSubmi
                       }}
                     >
                       {isTogglingDelivery ? '...' : (shop.deliveryEnabledByAdmin ? 'Disable 🛵' : 'Allow 🛵')}
+                    </button>
+                  </div>
+
+                  {/* 1-Click Delivery Staff / Rider Portal Toggle */}
+                  <div style={{ marginTop: '6px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', paddingTop: '6px', borderTop: '1px dashed #e2e8f0' }}>
+                    <span style={{ fontWeight: 'bold', color: shop.canUseDeliveryStaff ? '#1e40af' : '#64748b', fontSize: '0.82rem' }}>
+                      👥 Delivery Staff: {shop.canUseDeliveryStaff ? `ON (${shop.deliveryPartners?.length || 0})` : 'LOCKED'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={isTogglingDeliveryStaff}
+                      onClick={() => handleQuickTogglePermission(shop, 'canUseDeliveryStaff', '👥 Delivery Staff')}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: '6px',
+                        border: 'none',
+                        fontWeight: 'bold',
+                        fontSize: '0.75rem',
+                        cursor: isTogglingDeliveryStaff ? 'wait' : 'pointer',
+                        backgroundColor: shop.canUseDeliveryStaff ? '#fee2e2' : '#dbeafe',
+                        color: shop.canUseDeliveryStaff ? '#b91c1c' : '#1e40af',
+                      }}
+                    >
+                      {isTogglingDeliveryStaff ? '...' : (shop.canUseDeliveryStaff ? 'Disable 👥' : 'Allow 👥')}
                     </button>
                   </div>
                 </div>

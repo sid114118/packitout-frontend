@@ -57,6 +57,22 @@ export default function ShopLogin({ onLogin }) {
           {loading ? 'Logging in...' : 'Login'}
         </button>
       </form>
+      <div style={{ marginTop: '18px', paddingTop: '14px', borderTop: '1px solid #e2e8f0', textAlign: 'center' }}>
+        <button
+          type="button"
+          onClick={() => { window.location.hash = "#rider"; }}
+          style={{
+            background: 'none',
+            border: 'none',
+            color: '#059669',
+            fontWeight: 800,
+            fontSize: '0.9rem',
+            cursor: 'pointer',
+          }}
+        >
+          🛵 Delivery Boy Login ›
+        </button>
+      </div>
     </div>
   );
 }

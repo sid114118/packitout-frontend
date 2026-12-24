@@ -234,6 +234,9 @@ export default function GlobalOrdersTab({ orders }) {
                         {addr.landmark && (
                           <div style={{ fontSize: '0.73rem', color: '#475569' }}>Near {addr.landmark}</div>
                         )}
+                        {addr.phone && (
+                          <div style={{ fontSize: '0.73rem', color: '#15803d', fontWeight: '700' }}>📞 {addr.phone}</div>
+                        )}
                         <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '3px', flexWrap: 'wrap' }}>
                           {addr.pincode && (
                             <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: '700' }}>

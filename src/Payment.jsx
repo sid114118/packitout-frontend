@@ -260,7 +260,9 @@ export default function Payment({
         {pickupLabel && (
           <div style={{ backgroundColor: safePickup.isUrgent ? '#fff1f2' : '#f0fdf4', border: safePickup.isUrgent ? '1px solid #fecaca' : '1px solid #bbf7d0', padding: '12px 16px', borderRadius: '12px', marginBottom: '20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
             <div>
-              <div style={{ fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.5px', color: safePickup.isUrgent ? '#991b1b' : '#166534', textTransform: 'uppercase' }}>Pickup</div>
+              <div style={{ fontSize: '0.7rem', fontWeight: 800, letterSpacing: '0.5px', color: safePickup.isUrgent ? '#991b1b' : '#166534', textTransform: 'uppercase' }}>
+                {isDelivery ? 'Home Delivery' : 'Pickup'}
+              </div>
               <div style={{ fontWeight: 900, color: safePickup.isUrgent ? '#b91c1c' : '#166534', fontSize: '1rem', marginTop: '2px' }}>{pickupLabel}</div>
             </div>
             <button onClick={onBack} style={{ background: 'transparent', border: 'none', color: safePickup.isUrgent ? '#b91c1c' : '#166534', fontWeight: 800, fontSize: '0.85rem', cursor: 'pointer' }}>Change</button>

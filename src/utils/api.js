@@ -78,3 +78,18 @@ export const adminFetch = (path, init = {}) => {
   );
   return fetch(path.startsWith('http') ? path : `${BASE_URL}${path}`, { ...init, headers });
 };
+
+export const riderFetch = (riderSession, path, init = {}) => {
+  let token = typeof riderSession === 'string' ? riderSession : riderSession?.token;
+  if (!token) {
+    try {
+      const saved = localStorage.getItem("packitout_rider");
+      if (saved) token = JSON.parse(saved)?.token;
+    } catch {}
+  }
+  const headers = mergeHeaders(
+    token ? { Authorization: `Bearer ${token}` } : {},
+    init
+  );
+  return fetch(path.startsWith('http') ? path : `${BASE_URL}${path}`, { ...init, headers });
+};

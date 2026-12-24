@@ -101,6 +101,7 @@ function getPaymentSummary(order) {
   const isPaid = order?.paymentStatus === 'Paid' || order?.paymentStatus === 'Success';
   const paidNow = Number(order?.khataSnapshot?.paidNow ?? order?.paidAmount ?? 0);
   const addedDue = Number(order?.khataSnapshot?.addedDue ?? order?.khataAmount ?? 0);
+  const isDelivery = order?.fulfillmentType === 'DELIVERY';
 
   if (method === 'KHATA' || addedDue > 0) {
     if (isPaid) return '✅ Khata Settled (Paid in Full)';
@@ -115,7 +116,7 @@ function getPaymentSummary(order) {
   if (method === 'UPI') {
     return '⏳ UPI Verification Pending';
   }
-  return '💵 Pay at Pickup Counter';
+  return isDelivery ? '💵 Cash on Delivery' : '💵 Pay at Pickup Counter';
 }
 
 export function buildPosCounterBillWhatsApp(order, shopData, extra = {}) {
@@ -218,7 +219,34 @@ export function buildShopToCustomerWhatsApp(order, shopData, mode = 'ready') {
   const payLabel = getPaymentSummary(order);
   const billUrl = getPublicBillUrl(orderId, shopId, pincode);
 
-  if (mode === 'ready') {
+  const isDelivery = order?.fulfillmentType === 'DELIVERY';
+  const deliveryFee = Number(order?.deliveryFee || 0);
+  const addr = order?.deliveryAddress || {};
+  const addrText = [addr.line1, addr.line2, addr.landmark, addr.pincode].filter(Boolean).join(', ');
+
+  if (mode === 'ready' || mode === 'out_for_delivery') {
+    if (isDelivery) {
+      const lines = [
+        `🛵 *ORDER OUT FOR DELIVERY!*`,
+        `🏪 *${shopName}*`,
+        ``,
+        `Namaste *${customerName}* ji! 🙏`,
+        `Your Order *#${shortId}* is on the way to your address.`,
+        ``,
+        `📦 *Items (${itemCount}):*`,
+        itemsText,
+        ...(deliveryFee > 0 ? [`🛵 Delivery Fee: *₹${deliveryFee}*`] : []),
+        ``,
+        `💰 *Total Bill: ₹${total}* (${payLabel})`,
+        ...(addrText ? [`📍 *Delivery Address:* ${addrText}`] : []),
+        ...(order?.deliveryOtp ? [`🔐 *Delivery Handover OTP: ${order.deliveryOtp}*`] : []),
+        ...(billUrl ? [``, `📄 *View Web Receipt:*`, billUrl] : []),
+        ``,
+        `_Please share the 4-digit Delivery OTP with our delivery partner upon receiving your items!_`,
+      ];
+      return sanitizeWhatsAppText(lines.join('\n'));
+    }
+
     const lines = [
       `🛒 *ORDER READY FOR PICKUP!*`,
       `🏪 *${shopName}*`,
@@ -247,9 +275,15 @@ export function buildShopToCustomerWhatsApp(order, shopData, mode = 'ready') {
     ``,
     `📦 *Itemized Bill (${itemCount}):*`,
     itemsText,
+    ...(isDelivery && deliveryFee > 0 ? [`🛵 Delivery Fee: *₹${deliveryFee}*`] : []),
     ``,
     `💰 *Total Payable: ₹${total}* (${payLabel})`,
-    `🔑 *Pickup Token: #${shortId}*`,
+    ...(isDelivery
+      ? [
+          ...(addrText ? [`📍 *Delivery Address:* ${addrText}`] : []),
+          ...(order?.deliveryOtp ? [`🔐 *Delivery OTP:* ${order.deliveryOtp}`] : []),
+        ]
+      : [`🔑 *Pickup Token: #${shortId}*`]),
     ...(billUrl ? [``, `📄 *View Web Receipt & Reorder Online:*`, billUrl] : []),
     ``,
     `_Thank you for shopping with ${shopName} on Zeepzy!_ 🙏`,
@@ -266,21 +300,34 @@ export function buildCustomerToShopWhatsApp(order, customerUser) {
   const itemCount = Array.isArray(order?.items) ? order.items.length : 0;
   const total = Number(order?.totalAmount || 0);
   const payLabel = getPaymentSummary(order);
+  const isDelivery = order?.fulfillmentType === 'DELIVERY';
+  const deliveryFee = Number(order?.deliveryFee || 0);
+  const addr = order?.deliveryAddress || {};
+  const addrText = [addr.label, addr.line1, addr.line2, addr.landmark, addr.pincode].filter(Boolean).join(', ');
 
   const lines = [
-    `🛒 *New Zeepzy Order #${shortId}*`,
+    `🛒 *New Zeepzy ${isDelivery ? 'Home Delivery ' : ''}Order #${shortId}*`,
     `🏪 *${shopName}*`,
     ``,
-    `Namaste! I have placed an order on Zeepzy:`,
+    `Namaste! I have placed a ${isDelivery ? 'home delivery ' : ''}order on Zeepzy:`,
     ``,
     `📦 *Items (${itemCount}):*`,
     itemsText,
+    ...(isDelivery ? [`🛵 Delivery Fee: ${deliveryFee > 0 ? `*₹${deliveryFee}*` : '*FREE*'}`] : []),
     ``,
     `💰 *Total Bill: ₹${total}* (${payLabel})`,
     `👤 Customer: *${customerName}*${customerPhone ? ` (${customerPhone})` : ''}`,
-    `🔑 *Pickup Token: #${shortId}*`,
-    ``,
-    `_Please let me know once my order is packed & ready for pickup!_ 🙏`,
+    ...(isDelivery
+      ? [
+          ...(addrText ? [`📍 *Delivery Address:* ${addrText}`] : []),
+          ``,
+          `_Please pack and send my order for home delivery!_ 🙏`,
+        ]
+      : [
+          `🔑 *Pickup Token: #${shortId}*`,
+          ``,
+          `_Please let me know once my order is packed & ready for pickup!_ 🙏`,
+        ]),
   ];
   return sanitizeWhatsAppText(lines.join('\n'));
 }

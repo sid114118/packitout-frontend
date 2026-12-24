@@ -4,7 +4,7 @@ import { useToast } from '../../ui/DialogProvider.jsx';
 import { detectCurrentPosition, reverseGeocode } from '../../utils/geolocation.js';
 import LocationMapPicker from '../ui/LocationMapPicker.jsx';
 
-const EMPTY_FORM = { label: 'Home', line1: '', line2: '', landmark: '', pincode: '', latitude: null, longitude: null, accuracy: null, isDefault: false };
+const EMPTY_FORM = { label: 'Home', line1: '', line2: '', landmark: '', pincode: '', phone: '', latitude: null, longitude: null, accuracy: null, isDefault: false };
 
 export default function AddressBook({ user }) {
   const triggerToast = useToast();
@@ -104,6 +104,7 @@ export default function AddressBook({ user }) {
       line2: addr.line2 || '',
       landmark: addr.landmark || '',
       pincode: addr.pincode || '',
+      phone: addr.phone || '',
       latitude: addr.latitude || null,
       longitude: addr.longitude || null,
       accuracy: addr.accuracy || null,
@@ -192,6 +193,7 @@ export default function AddressBook({ user }) {
           <input type="text" placeholder="Area, Street" value={form.line2} onChange={e => setForm({ ...form, line2: e.target.value })} style={{ ...inputStyle, marginBottom: 10 }} />
           <input type="text" placeholder="Landmark" value={form.landmark} onChange={e => setForm({ ...form, landmark: e.target.value })} style={{ ...inputStyle, marginBottom: 10 }} />
           <input type="text" placeholder="Pincode (6 digits)" value={form.pincode} onChange={e => setForm({ ...form, pincode: e.target.value })} style={{ ...inputStyle, marginBottom: 10 }} inputMode="numeric" maxLength={6} />
+          <input type="tel" placeholder="Receiver mobile (optional, 10 digits)" value={form.phone} onChange={e => setForm({ ...form, phone: e.target.value.replace(/\D/g, '').slice(0, 10) })} style={{ ...inputStyle, marginBottom: 10 }} inputMode="numeric" maxLength={10} />
           
           {/* 📍 GPS Location Detection Button */}
           <div style={{ marginBottom: 12, padding: 10, background: form.latitude && form.longitude ? '#f0fdf4' : '#f8fafc', border: form.latitude && form.longitude ? '1.5px solid #86efac' : '1px dashed #cbd5e1', borderRadius: 10 }}>
@@ -286,6 +288,7 @@ export default function AddressBook({ user }) {
                 {addr.line1}{addr.line2 ? `, ${addr.line2}` : ''}
                 {addr.landmark ? <><br />Near {addr.landmark}</> : null}
                 {addr.pincode ? <><br />— {addr.pincode}</> : null}
+                {addr.phone ? <><br />📞 {addr.phone}</> : null}
                 {addr.latitude && addr.longitude && (
                   <div style={{ marginTop: 4, display: 'inline-flex', alignItems: 'center', gap: 4, background: '#f0fdf4', color: '#166534', border: '1px solid #bbf7d0', borderRadius: 4, padding: '1px 6px', fontSize: '0.7rem', fontWeight: 800 }}>
                     📍 GPS Linked

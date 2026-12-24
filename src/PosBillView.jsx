@@ -346,6 +346,11 @@ export default function PosBillView({ orderId, onSetCartAndGo, onGoToShopStore }
               <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '2px' }}>
                 🕒 {new Date(bill.createdAt).toLocaleString()}
               </div>
+              {bill.fulfillmentType === 'DELIVERY' && bill.deliveryAddress && (
+                <div style={{ fontSize: '0.76rem', color: '#166534', fontWeight: 700, marginTop: '4px' }}>
+                  🛵 Delivery to: {[bill.deliveryAddress.label, bill.deliveryAddress.line1, bill.deliveryAddress.landmark, bill.deliveryAddress.pincode].filter(Boolean).join(', ')}
+                </div>
+              )}
             </div>
             <div style={{ textAlign: 'right' }}>
               <span style={{
@@ -461,6 +466,12 @@ export default function PosBillView({ orderId, onSetCartAndGo, onGoToShopStore }
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#16a34a', fontWeight: 700 }}>
                   <span>🏷️ Extra Discount / Coins Used</span>
                   <span>-₹{bill.discountAmount}</span>
+                </div>
+              )}
+              {Number(bill.deliveryFee || 0) > 0 && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.82rem', color: '#475569', fontWeight: 700 }}>
+                  <span>🛵 Delivery Fee</span>
+                  <span>₹{bill.deliveryFee}</span>
                 </div>
               )}
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '4px', paddingTop: '8px', borderTop: '1px solid #e2e8f0' }}>

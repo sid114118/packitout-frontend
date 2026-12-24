@@ -13,17 +13,17 @@ const stageOf = (status) => {
 };
 
 const PICKUP_STAGES = [
-  { key: "placed",    label: "Order Placed",      icon: "📝" },
-  { key: "packing",   label: "Packing",           icon: "📦" },
-  { key: "ready",     label: "Ready to Collect",  icon: "🛍️" },
-  { key: "delivered", label: "Picked Up",         icon: "✅" },
+  { key: "placed", label: "Order Placed", icon: "📝" },
+  { key: "packing", label: "Packing", icon: "📦" },
+  { key: "ready", label: "Ready to Collect", icon: "🛍️" },
+  { key: "delivered", label: "Picked Up", icon: "✅" },
 ];
 
 const DELIVERY_STAGES = [
-  { key: "placed",            label: "Order Placed",     icon: "📝" },
-  { key: "packing",           label: "Packing Items",    icon: "📦" },
-  { key: "out_for_delivery",  label: "Out for Delivery", icon: "🛵" },
-  { key: "delivered",         label: "Delivered",        icon: "✅" },
+  { key: "placed", label: "Order Placed", icon: "📝" },
+  { key: "packing", label: "Packing Items", icon: "📦" },
+  { key: "out_for_delivery", label: "Out for Delivery", icon: "🛵" },
+  { key: "delivered", label: "Delivered", icon: "✅" },
 ];
 
 const fmtTime = (d) => {
@@ -75,7 +75,7 @@ export default function OrderTimeline({ order }) {
     <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: '14px', padding: '16px', marginBottom: '18px' }}>
 
       {/* Header: current stage */}
-      <div 
+      <div
         onClick={() => setIsExpanded(!isExpanded)}
         style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', cursor: 'pointer', marginBottom: isExpanded ? '14px' : '0' }}
       >
@@ -98,59 +98,59 @@ export default function OrderTimeline({ order }) {
       {/* Vertical timeline (Collapsed by default) */}
       {isExpanded && (
         <div style={{ position: 'relative', paddingLeft: '6px', animation: 'fadeIn 0.2s ease-in' }}>
-        {STAGES.map((stage, i) => {
-          const reached = i <= currentIdx;
-          const isCurrent = i === currentIdx;
-          const ts = reached ? timestampForStage(order.statusHistory, stage.key, order.createdAt) : null;
-          const isLast = i === STAGES.length - 1;
+          {STAGES.map((stage, i) => {
+            const reached = i <= currentIdx;
+            const isCurrent = i === currentIdx;
+            const ts = reached ? timestampForStage(order.statusHistory, stage.key, order.createdAt) : null;
+            const isLast = i === STAGES.length - 1;
 
-          return (
-            <div key={stage.key} style={{ display: 'flex', gap: '12px', position: 'relative', paddingBottom: isLast ? 0 : '18px' }}>
+            return (
+              <div key={stage.key} style={{ display: 'flex', gap: '12px', position: 'relative', paddingBottom: isLast ? 0 : '18px' }}>
 
-              {/* Connector line — drawn behind the dot, fades to neutral for unreached stages */}
-              {!isLast && (
-                <div style={{
-                  position: 'absolute',
-                  left: '11px', top: '24px', bottom: 0,
-                  width: '2px',
-                  background: i < currentIdx ? '#16a34a' : '#e2e8f0',
-                }} />
-              )}
-
-              {/* Dot */}
-              <div style={{
-                width: '24px', height: '24px', flexShrink: 0,
-                borderRadius: '50%',
-                background: reached ? '#16a34a' : '#fff',
-                border: `2px solid ${reached ? '#16a34a' : '#cbd5e1'}`,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                color: '#fff', fontSize: '0.7rem', fontWeight: '900',
-                boxShadow: isCurrent ? '0 0 0 4px rgba(22,163,74,0.15)' : 'none',
-                zIndex: 1,
-              }}>
-                {reached ? '✓' : ''}
-              </div>
-
-              {/* Label + timestamp */}
-              <div style={{ flex: 1, paddingTop: '1px' }}>
-                <div style={{
-                  fontSize: '0.92rem',
-                  fontWeight: isCurrent ? '900' : reached ? '700' : '600',
-                  color: reached ? '#0f172a' : '#94a3b8',
-                  display: 'flex', alignItems: 'center', gap: '6px',
-                }}>
-                  <span>{stage.icon}</span>
-                  <span>{stage.label}</span>
-                </div>
-                {ts && (
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', marginTop: '2px' }}>
-                    {fmtTime(ts)}
-                  </div>
+                {/* Connector line — drawn behind the dot, fades to neutral for unreached stages */}
+                {!isLast && (
+                  <div style={{
+                    position: 'absolute',
+                    left: '11px', top: '24px', bottom: 0,
+                    width: '2px',
+                    background: i < currentIdx ? '#16a34a' : '#e2e8f0',
+                  }} />
                 )}
+
+                {/* Dot */}
+                <div style={{
+                  width: '24px', height: '24px', flexShrink: 0,
+                  borderRadius: '50%',
+                  background: reached ? '#16a34a' : '#fff',
+                  border: `2px solid ${reached ? '#16a34a' : '#cbd5e1'}`,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  color: '#fff', fontSize: '0.7rem', fontWeight: '900',
+                  boxShadow: isCurrent ? '0 0 0 4px rgba(22,163,74,0.15)' : 'none',
+                  zIndex: 1,
+                }}>
+                  {reached ? '✓' : ''}
+                </div>
+
+                {/* Label + timestamp */}
+                <div style={{ flex: 1, paddingTop: '1px' }}>
+                  <div style={{
+                    fontSize: '0.92rem',
+                    fontWeight: isCurrent ? '900' : reached ? '700' : '600',
+                    color: reached ? '#0f172a' : '#94a3b8',
+                    display: 'flex', alignItems: 'center', gap: '6px',
+                  }}>
+                    <span>{stage.icon}</span>
+                    <span>{stage.label}</span>
+                  </div>
+                  {ts && (
+                    <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', marginTop: '2px' }}>
+                      {fmtTime(ts)}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          );
-        })}
+            );
+          })}
         </div>
       )}
     </div>

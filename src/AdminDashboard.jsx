@@ -6,6 +6,7 @@ import ProductsTab from './components/AdminDashboard/ProductsTab';
 import CatalogCleanupTab from './components/AdminDashboard/CatalogCleanupTab.jsx';
 import ShopsTab from './components/AdminDashboard/ShopsTab';
 import ShopPermissionsTab from './components/AdminDashboard/ShopPermissionsTab';
+import DeliveryStaffTab from './components/AdminDashboard/DeliveryStaffTab.jsx';
 import UsersTab from './components/AdminDashboard/UsersTab';
 import GlobalOrdersTab from './components/AdminDashboard/GlobalOrdersTab';
 import LiveOpsTab from './components/AdminDashboard/LiveOpsTab';
@@ -47,7 +48,8 @@ export default function AdminDashboard({ onExit }) {
     fssai: "", gst: "", panNumber: "", inventoryMode: "manual", canAddMasterProducts: false, canUseBarcodeScanner: false, canReassignBarcode: false, canUseCounterPos: false,
     canUseCombos: true, canRequestCatalogItems: true, canEditMrp: true,
     coinsRedeemEnabled: true, coinsEarnEnabled: true,
-    deliveryEnabledByAdmin: false, deliveryActive: false, deliveryMinOrder: 0, deliveryFee: 0, deliveryMaxDistanceKm: 3, deliveryEstimatedMins: 30
+    deliveryEnabledByAdmin: false, deliveryActive: false, deliveryMinOrder: 0, deliveryFee: 0, deliveryMaxDistanceKm: 3, deliveryEstimatedMins: 30,
+    canUseDeliveryStaff: false
   };
   const [shopForm, setShopForm] = useState(initialShopForm);
   const [editingShopId, setEditingShopId] = useState(null);
@@ -263,7 +265,8 @@ export default function AdminDashboard({ onExit }) {
       coinsRedeemEnabled: shop.coinsRedeemEnabled !== false, coinsEarnEnabled: shop.coinsEarnEnabled !== false,
       deliveryEnabledByAdmin: shop.deliveryEnabledByAdmin || false, deliveryActive: shop.deliveryActive || false,
       deliveryMinOrder: shop.deliveryMinOrder || 0, deliveryFee: shop.deliveryFee || 0,
-      deliveryMaxDistanceKm: shop.deliveryMaxDistanceKm || 3, deliveryEstimatedMins: shop.deliveryEstimatedMins || 30
+      deliveryMaxDistanceKm: shop.deliveryMaxDistanceKm || 3, deliveryEstimatedMins: shop.deliveryEstimatedMins || 30,
+      canUseDeliveryStaff: shop.canUseDeliveryStaff || false
     });
     setEditingShopId(shop._id);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -287,6 +290,7 @@ export default function AdminDashboard({ onExit }) {
         <button onClick={() => setActiveTab("cleanup")} style={tabButtonStyle(activeTab === "cleanup")}>🧹 Cleanup</button>
         <button onClick={() => setActiveTab("shops")} style={tabButtonStyle(activeTab === "shops")}>🏪 Shops</button>
         <button onClick={() => setActiveTab("permissions")} style={tabButtonStyle(activeTab === "permissions")}>🔐 Permissions</button>
+        <button onClick={() => setActiveTab("delivery_staff")} style={{ ...tabButtonStyle(activeTab === "delivery_staff"), backgroundColor: activeTab === "delivery_staff" ? '#0284c7' : '#0c4a6e', color: '#fff', border: '1px solid #38bdf8' }}>🛵 Delivery & Riders</button>
         <button onClick={() => setActiveTab("users")} style={tabButtonStyle(activeTab === "users")}>👤 Users</button>
         <button onClick={() => setActiveTab("orders")} style={tabButtonStyle(activeTab === "orders")}>🛒 Orders</button>
         <button onClick={() => setActiveTab("liveops")} style={tabButtonStyle(activeTab === "liveops")}>🛡️ Live Ops</button>
@@ -321,6 +325,8 @@ export default function AdminDashboard({ onExit }) {
             {activeTab === "shops" && <ShopsTab shops={shops} shopForm={shopForm} setShopForm={setShopForm} handleShopSubmit={handleShopSubmit} isSavingShop={isSavingShop} editingShopId={editingShopId} startEditingShop={startEditingShop} cancelEditShop={cancelEditShop} onShopsChanged={fetchData} />}
 
             {activeTab === "permissions" && <ShopPermissionsTab shops={shops} onShopsChanged={fetchData} />}
+
+            {activeTab === "delivery_staff" && <DeliveryStaffTab onShopsChanged={fetchData} />}
 
             {activeTab === "users" && <UsersTab users={users} onUsersChanged={fetchData} />}
             

@@ -329,8 +329,8 @@ export default function ReceiptModal({ selectedOrder, setSelectedOrder, onReorde
               📄 Download Official PDF Bill
             </button>
 
-            {/* 📍 "I'm at the Shop" counter arrival button / banner - Only when ready or arrived */}
-            {!isDelivered && !isCancelled && (isReady || isArrived) && (
+            {/* 📍 "I'm at the Shop" counter arrival button / banner - Pickup orders only */}
+            {!isDelivered && !isCancelled && selectedOrder.fulfillmentType !== 'DELIVERY' && (isReady || isArrived) && (
               selectedOrder.customerArrivedAt ? (
                 <div style={{
                   width: '100%',

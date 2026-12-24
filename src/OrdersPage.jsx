@@ -43,7 +43,7 @@ const fmtINR = (n) => `₹${Number(n || 0).toLocaleString('en-IN')}`;
 const TABS = [
   { key: 'all', label: 'All' },
   { key: 'live', label: 'Live' },
-  { key: 'delivered', label: 'Picked Up' },
+  { key: 'delivered', label: 'Completed' },
   { key: 'cancelled', label: 'Cancelled' },
 ];
 
@@ -1159,8 +1159,8 @@ function OrderCard({ order, onOpen, onCancel, onReview, onReorderItem, onCustome
         </div>
       )}
 
-      {/* 📍 "I'M AT THE SHOP" / COUNTER ARRIVAL BANNER - Only when shop marks Ready or customer already arrived */}
-      {live && !isCancelled && !isDelivered && (isReady || isArrived) && (
+      {/* 📍 "I'M AT THE SHOP" / COUNTER ARRIVAL BANNER - Pickup orders only */}
+      {live && !isCancelled && !isDelivered && order.fulfillmentType !== 'DELIVERY' && (isReady || isArrived) && (
         <div style={{ marginTop: '12px' }}>
           {isArrived ? (
             <div style={{

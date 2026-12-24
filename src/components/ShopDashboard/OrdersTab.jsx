@@ -26,6 +26,46 @@ export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, sh
   const [khataLoadingId, setKhataLoadingId] = useState(null);
   const [deliveryOtpInputs, setDeliveryOtpInputs] = useState({});
   const [isVerifyingOtp, setIsVerifyingOtp] = useState({});
+  const [riders, setRiders] = useState(() => (shopData?.deliveryPartners || []).filter(r => r.isActive !== false));
+  const [assigningRiderId, setAssigningRiderId] = useState({});
+
+  React.useEffect(() => {
+    if (!shopData?._id || !shopData?.canUseDeliveryStaff) {
+      setRiders([]);
+      return;
+    }
+    let cancelled = false;
+    shopFetch(shopData, `/shops/${shopData._id}/riders?t=${Date.now()}`)
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!cancelled && data && Array.isArray(data.riders)) {
+          setRiders(data.riders.filter(r => r.isActive !== false));
+        }
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [shopData?._id, shopData?.canUseDeliveryStaff]);
+
+  const handleAssignRider = async (orderId, riderId) => {
+    setAssigningRiderId(prev => ({ ...prev, [orderId]: true }));
+    try {
+      const res = await shopFetch(shopData, `/orders/${orderId}/assign-rider`, {
+        method: 'POST',
+        body: JSON.stringify({ riderId: riderId || null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        toast(riderId ? '🛵 Delivery boy assigned!' : 'Rider unassigned', 'success');
+        if (refreshOrders) refreshOrders();
+      } else {
+        toast(data.error || 'Failed to assign rider', 'error');
+      }
+    } catch {
+      toast('Network error assigning rider', 'error');
+    } finally {
+      setAssigningRiderId(prev => ({ ...prev, [orderId]: false }));
+    }
+  };
 
   const handleVerifyDeliveryOtp = async (orderId) => {
     const otp = (deliveryOtpInputs[orderId] || '').trim();
@@ -168,6 +208,9 @@ export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, sh
     setDeliveryOtpInputs,
     isVerifyingOtp,
     handleVerifyDeliveryOtp,
+    riders,
+    assigningRiderId,
+    handleAssignRider,
   };
 
   return (
@@ -339,6 +382,9 @@ function OrderCard({
   setDeliveryOtpInputs,
   isVerifyingOtp,
   handleVerifyDeliveryOtp,
+  riders = [],
+  assigningRiderId = {},
+  handleAssignRider,
 }) {
     // Safely extract customer info
     const customerName = order.userId?.name || order.customerName || "Customer";
@@ -542,7 +588,9 @@ function OrderCard({
           <div>
             <div style={{ fontWeight: '700', color: '#0f172a', marginBottom: '4px' }}>👤 {customerName}</div>
             <div style={{ fontSize: '0.85rem', color: '#475569', marginBottom: '4px' }}>📞 <a href={`tel:${customerPhone}`} style={{ color: '#3b82f6', textDecoration: 'none' }}>{customerPhone}</a></div>
-            <div style={{ fontSize: '0.85rem', color: '#475569' }}>📍 {customerAddress}</div>
+            {!isDelivery && (
+              <div style={{ fontSize: '0.85rem', color: '#475569' }}>📍 {customerAddress}</div>
+            )}
             {order.userId?.phone && (
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '8px' }}>
                 <button
@@ -597,7 +645,7 @@ function OrderCard({
                   <span>📄</span>
                   <span>PDF Bill</span>
                 </button>
-                {isActive && (
+                {isActive && !isDelivery && (
                   <button
                     type="button"
                     onClick={() => {
@@ -624,6 +672,35 @@ function OrderCard({
                   >
                     <span>📲</span>
                     <span>Ready Ping on WhatsApp</span>
+                  </button>
+                )}
+                {isActive && isDelivery && order.status !== 'Pending' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (order.status !== 'Out for Delivery 🛵') {
+                        updateOrderStatus(order._id, 'Out for Delivery 🛵');
+                      }
+                      const msg = buildShopToCustomerWhatsApp(order, shopData, 'out_for_delivery');
+                      openWhatsAppChat(order.userId.phone, msg);
+                    }}
+                    style={{
+                      padding: '5px 10px',
+                      backgroundColor: '#eff6ff',
+                      color: '#1d4ed8',
+                      border: '1px solid #93c5fd',
+                      borderRadius: '8px',
+                      fontSize: '0.75rem',
+                      fontWeight: 800,
+                      cursor: 'pointer',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '4px',
+                    }}
+                    title="Send Out for Delivery update and OTP reminder on WhatsApp"
+                  >
+                    <span>🛵</span>
+                    <span>Delivery Ping on WhatsApp</span>
                   </button>
                 )}
               </div>
@@ -689,6 +766,74 @@ function OrderCard({
                 Pincode: {order.deliveryAddress.pincode}
               </div>
             )}
+            {order.deliveryAddress?.phone && (
+              <div style={{ fontSize: '0.8rem', color: '#15803d', fontWeight: 700, marginTop: '2px' }}>
+                📞 Receiver: <a href={`tel:${order.deliveryAddress.phone}`} style={{ color: '#15803d', textDecoration: 'none' }}>{order.deliveryAddress.phone}</a>
+              </div>
+            )}
+
+            {/* 🛵 Assigned Delivery Boy / Rider Selector */}
+            {(shopData?.canUseDeliveryStaff || order.assignedRiderName) && (
+              <div style={{
+                marginTop: '8px',
+                padding: '8px 10px',
+                borderRadius: '8px',
+                backgroundColor: '#ffffff',
+                border: '1px solid #bbf7d0',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+                flexWrap: 'wrap',
+              }}>
+                <div style={{ fontSize: '0.8rem', fontWeight: 800, color: '#065f46' }}>
+                  {order.assignedRiderName ? (
+                    <>
+                      🛵 {order.status === 'Delivered ✅' ? 'Delivered by' : 'Rider:'} {order.assignedRiderName}
+                      {order.assignedRiderPhone ? ` (${order.assignedRiderPhone})` : ''}
+                      {order.status === 'Delivered ✅' && order.paymentMethod === 'POP' && (
+                        <span style={{
+                          marginLeft: '6px',
+                          fontSize: '0.7rem',
+                          padding: '2px 6px',
+                          borderRadius: '6px',
+                          backgroundColor: order.codSettledWithShop ? '#dcfce7' : '#ffedd5',
+                          color: order.codSettledWithShop ? '#166534' : '#c2410c',
+                        }}>
+                          {order.codSettledWithShop ? 'COD Settled ✓' : 'Cash w/ Rider ⏳'}
+                        </span>
+                      )}
+                    </>
+                  ) : (
+                    <span style={{ color: '#64748b' }}>🛵 No delivery boy assigned yet</span>
+                  )}
+                </div>
+
+                {isActive && shopData?.canUseDeliveryStaff && riders.length > 0 && (
+                  <select
+                    disabled={assigningRiderId[order._id]}
+                    value={order.assignedRiderId || ''}
+                    onChange={(e) => handleAssignRider?.(order._id, e.target.value)}
+                    style={{
+                      padding: '5px 8px',
+                      borderRadius: '6px',
+                      border: '1px solid #86efac',
+                      fontSize: '0.78rem',
+                      fontWeight: 700,
+                      color: '#0f172a',
+                      backgroundColor: '#f8fafc',
+                    }}
+                  >
+                    <option value="">{riders.length === 1 ? 'Auto-assign on Out for Delivery' : '-- Assign Rider --'}</option>
+                    {riders.map((r) => (
+                      <option key={r._id} value={r._id}>
+                        {r.name} ({r.phone})
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            )}
 
             <div style={{ marginTop: '10px', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
               <button
@@ -722,9 +867,9 @@ function OrderCard({
               >
                 🗺️ Open in Google Maps (Direction)
               </button>
-              {customerPhone && (
+              {(order.deliveryAddress?.phone || customerPhone) && (
                 <a
-                  href={`tel:${customerPhone}`}
+                  href={`tel:${order.deliveryAddress?.phone || customerPhone}`}
                   style={{
                     display: 'inline-flex',
                     alignItems: 'center',
@@ -999,8 +1144,8 @@ function OrderCard({
           </div>
         )}
 
-        {/* 📒 KHATA BILLING CONTROLS FOR SHOPKEEPER (Active orders) */}
-        {isActive && (
+        {/* 📒 KHATA BILLING CONTROLS FOR SHOPKEEPER (Pickup orders only — not allowed on Home Delivery) */}
+        {isActive && !isDelivery && (
           <div style={{ marginTop: '12px' }}>
             {order.paymentMethod === 'KHATA' ? (
               <div style={{ backgroundColor: '#fffbeb', border: '1.5px solid #fde68a', borderRadius: '10px', padding: '11px 13px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>

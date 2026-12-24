@@ -164,6 +164,12 @@ export async function createReceiptPdfFile(order, shopData) {
   const khata = extractKhataMeta(order);
 
   const items = Array.isArray(order?.items) ? order.items : [];
+  const isDelivery = order?.fulfillmentType === 'DELIVERY';
+  const deliveryFee = Number(order?.deliveryFee || 0);
+  const delivAddr = order?.deliveryAddress || {};
+  const deliveryAddrStr = isDelivery
+    ? [delivAddr.label, delivAddr.line1, delivAddr.line2, delivAddr.landmark, delivAddr.pincode].filter(Boolean).join(', ')
+    : '';
   const totalAmount = Number(order?.totalAmount || 0);
   const mrpTotal = Number(order?.mrpTotal || totalAmount);
   const discountAmount = Number(order?.discountAmount || 0);
@@ -177,6 +183,8 @@ export async function createReceiptPdfFile(order, shopData) {
   // 1. Dynamic continuous roll height calculation
   let estHeight = 88; // Base header, customer meta, totals box, footer
   if (shopAddress) estHeight += 6;
+  if (deliveryAddrStr) estHeight += Math.ceil(deliveryAddrStr.length / 36) * 3.8 + 4;
+  if (deliveryFee > 0) estHeight += 4;
   if (discountAmount > 0) estHeight += 4;
   if (savingsAmount > 0) estHeight += 5;
   if (coinsEarned > 0) estHeight += 4;
@@ -280,7 +288,13 @@ export async function createReceiptPdfFile(order, shopData) {
   pdf.text(`Date: ${createdAt.toLocaleDateString('en-IN')} at ${createdAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`, 5, y);
   y += 3.8;
   pdf.text(`Customer: ${customerName}${customerPhone ? ` (${customerPhone})` : ''}`, 5, y);
-  y += 4.5;
+  y += 3.8;
+  if (deliveryAddrStr) {
+    const delivLines = pdf.splitTextToSize(`Deliver To: ${deliveryAddrStr}`, 70);
+    pdf.text(delivLines, 5, y);
+    y += delivLines.length * 3.4;
+  }
+  y += 1.2;
 
   // Table Header
   pdf.setLineDashPattern([], 0);
@@ -339,6 +353,15 @@ export async function createReceiptPdfFile(order, shopData) {
     pdf.setTextColor(22, 163, 74);
     pdf.text('Extra Discount / Coins Used:', 7, y);
     pdf.text(`-Rs.${discountAmount}`, 73, y, { align: 'right' });
+    y += 4;
+  }
+
+  if (deliveryFee > 0) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(71, 85, 105);
+    pdf.text('Delivery Fee:', 7, y);
+    pdf.text(`Rs.${deliveryFee}`, 73, y, { align: 'right' });
     y += 4;
   }
 

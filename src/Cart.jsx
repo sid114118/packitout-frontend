@@ -12,6 +12,29 @@ import { useCoinConfig, calcCoinRedemption, calcOnlineEarnPreview } from './ui/C
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
 
+const calcDistanceKm = (lat1, lng1, lat2, lng2) => {
+  const R = 6371;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2
+    + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(a));
+};
+
+const hasValidCoords = (obj) => {
+  if (!obj) return false;
+  const lat = Number(obj.latitude);
+  const lng = Number(obj.longitude);
+  return (
+    obj.latitude !== null && obj.latitude !== undefined && obj.latitude !== '' &&
+    obj.longitude !== null && obj.longitude !== undefined && obj.longitude !== '' &&
+    Number.isFinite(lat) && Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 && Math.abs(lng) <= 180 &&
+    !(lat === 0 && lng === 0)
+  );
+};
+
 // 🚀 FIX: The "export default" is right here so App.jsx can read it!
 export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onCheckoutSuccess }) {
   useScrollToTop();
@@ -28,11 +51,13 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
   const [addresses, setAddresses] = useState([]);
   const [selectedAddressId, setSelectedAddressId] = useState(null);
   const [showAddressModal, setShowAddressModal] = useState(false);
+  const [editingAddressId, setEditingAddressId] = useState(null);
   const [newAddressForm, setNewAddressForm] = useState({
     label: 'Home',
     line1: '',
     landmark: '',
     pincode: user?.pincode || '',
+    phone: '',
     latitude: null,
     longitude: null,
     accuracy: null,
@@ -115,27 +140,81 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
     fillAddressFromCoords(coords.latitude, coords.longitude, false);
   }, [fillAddressFromCoords]);
 
+  const openNewAddressModal = useCallback(() => {
+    setEditingAddressId(null);
+    lastAutoGeoRef.current = { line1: '', pincode: '' };
+    setShowMapPicker(false);
+    setNewAddressForm({
+      label: 'Home',
+      line1: '',
+      landmark: '',
+      pincode: user?.pincode || '',
+      phone: '',
+      latitude: null,
+      longitude: null,
+      accuracy: null,
+    });
+    setShowAddressModal(true);
+  }, [user?.pincode]);
+
+  const openEditAddressGpsModal = useCallback((addr) => {
+    if (!addr) {
+      openNewAddressModal();
+      return;
+    }
+    setEditingAddressId(addr._id || null);
+    lastAutoGeoRef.current = { line1: '', pincode: '' };
+    setShowMapPicker(true);
+    setNewAddressForm({
+      label: addr.label || 'Home',
+      line1: addr.line1 || '',
+      landmark: addr.landmark || '',
+      pincode: addr.pincode || user?.pincode || '',
+      phone: addr.phone || '',
+      latitude: hasValidCoords(addr) ? Number(addr.latitude) : null,
+      longitude: hasValidCoords(addr) ? Number(addr.longitude) : null,
+      accuracy: addr.accuracy || null,
+    });
+    setShowAddressModal(true);
+  }, [openNewAddressModal, user?.pincode]);
+
   const handleSaveNewAddress = async (e) => {
     e?.preventDefault();
     if (!newAddressForm.line1.trim()) {
       alert('Please enter house/flat/street address');
       return;
     }
+    if (!hasValidCoords(newAddressForm)) {
+      setShowMapPicker(true);
+      alert('Please tap "Detect My Location" or pin your exact house on the map for Home Delivery.');
+      return;
+    }
     setSavingAddress(true);
     try {
-      const res = await userFetch(user, `/users/${user._id}/addresses`, {
-        method: 'POST',
+      const targetUrl = editingAddressId
+        ? `/users/${user._id}/addresses/${editingAddressId}`
+        : `/users/${user._id}/addresses`;
+      const res = await userFetch(user, targetUrl, {
+        method: editingAddressId ? 'PATCH' : 'POST',
         body: JSON.stringify({
           ...newAddressForm,
           pincode: newAddressForm.pincode || user?.pincode || '',
-          isDefault: addresses.length === 0
+          isDefault: editingAddressId ? undefined : addresses.length === 0
         })
       });
       if (res.ok) {
-        const created = await res.json();
+        const updatedList = await res.json();
         await fetchAddresses();
-        if (created?._id) setSelectedAddressId(created._id);
+        if (editingAddressId) {
+          setSelectedAddressId(editingAddressId);
+        } else if (Array.isArray(updatedList) && updatedList.length > 0) {
+          const newest = updatedList[updatedList.length - 1];
+          if (newest?._id) setSelectedAddressId(newest._id);
+        } else if (updatedList?._id) {
+          setSelectedAddressId(updatedList._id);
+        }
         setShowAddressModal(false);
+        setEditingAddressId(null);
         setShowMapPicker(false);
         lastAutoGeoRef.current = { line1: '', pincode: '' };
         setNewAddressForm({
@@ -143,6 +222,7 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
           line1: '',
           landmark: '',
           pincode: user?.pincode || '',
+          phone: '',
           latitude: null,
           longitude: null,
           accuracy: null
@@ -173,9 +253,17 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
       setShowPhoneModal(true);
       return;
     }
-    if (fulfillmentType === 'DELIVERY') {
+    if (fulfillmentType === 'DELIVERY' && shopSupportsDelivery) {
       if (!selectedAddress) {
-        setShowAddressModal(true);
+        openNewAddressModal();
+        return;
+      }
+      if (isDeliveryMissingGps) {
+        openEditAddressGpsModal(selectedAddress);
+        return;
+      }
+      if (isDeliveryOutOfRange) {
+        alert(`Your selected address is ${deliveryDistanceKm.toFixed(1)} km away. This shop delivers within ${deliveryMaxDistanceKm} km only.`);
         return;
       }
       trackEvent('BEGIN_CHECKOUT', { cartValue: finalBill, itemsCount: cart.length, fulfillment: 'DELIVERY' });
@@ -222,6 +310,29 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
   const finalBill = Number((itemTotal - discount).toFixed(2));
   const estimatedCoinsEarned = calcOnlineEarnPreview(finalBill, coinConfig, targetShop);
   const shopSupportsDelivery = Boolean(targetShop?.deliveryEnabledByAdmin && targetShop?.deliveryActive);
+  useEffect(() => {
+    if (targetShop && targetShop.deliveryEnabledByAdmin !== undefined && !shopSupportsDelivery && fulfillmentType === 'DELIVERY') {
+      setFulfillmentType('PICKUP');
+    }
+  }, [targetShop, shopSupportsDelivery, fulfillmentType]);
+
+  const shopCoords = Array.isArray(targetShop?.location?.coordinates) ? targetShop.location.coordinates : null;
+  const hasShopCoords = Boolean(
+    shopCoords && shopCoords.length === 2 &&
+    Number.isFinite(Number(shopCoords[0])) && Number.isFinite(Number(shopCoords[1]))
+  );
+  const hasSelectedAddressCoords = hasValidCoords(selectedAddress);
+  const deliveryDistanceKm = (hasShopCoords && hasSelectedAddressCoords)
+    ? calcDistanceKm(Number(shopCoords[1]), Number(shopCoords[0]), Number(selectedAddress.latitude), Number(selectedAddress.longitude))
+    : null;
+  const deliveryMaxDistanceKm = Number(targetShop?.deliveryMaxDistanceKm || 3);
+  const isDeliveryMissingGps = Boolean(
+    shopSupportsDelivery && fulfillmentType === 'DELIVERY' && selectedAddress && !hasSelectedAddressCoords
+  );
+  const isDeliveryOutOfRange = Boolean(
+    shopSupportsDelivery && fulfillmentType === 'DELIVERY' && deliveryDistanceKm !== null && deliveryDistanceKm > deliveryMaxDistanceKm
+  );
+
   const deliveryFee = (shopSupportsDelivery && fulfillmentType === 'DELIVERY') ? Number(targetShop?.deliveryFee || 0) : 0;
   const deliveryMinOrder = Number(targetShop?.deliveryMinOrder || 0);
   const isDeliveryBelowMin = Boolean(shopSupportsDelivery && fulfillmentType === 'DELIVERY' && deliveryMinOrder > 0 && itemTotal < deliveryMinOrder);
@@ -467,7 +578,9 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
                   <span>🛵 Home Delivery</span>
                 </div>
                 <span style={{ fontSize: '0.7rem', color: fulfillmentType === 'DELIVERY' ? '#dcfce7' : '#0284c7', fontWeight: '700' }}>
-                  ~{targetShop?.deliveryEstimatedMins || 30} mins {deliveryFee === 0 ? '(FREE)' : `(₹${deliveryFee})`}
+                  {targetShop && !targetShop.isOpen
+                    ? `Delivered after shop opens ${deliveryFee === 0 ? '(FREE)' : `(₹${deliveryFee})`}`
+                    : `~${targetShop?.deliveryEstimatedMins || 30} mins ${deliveryFee === 0 ? '(FREE)' : `(₹${deliveryFee})`}`}
                 </span>
               </button>
             </div>
@@ -483,7 +596,7 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
               </div>
               <button
                 type="button"
-                onClick={() => setShowAddressModal(true)}
+                onClick={openNewAddressModal}
                 style={{ background: 'none', border: 'none', color: '#16a34a', fontWeight: '800', fontSize: '0.8rem', cursor: 'pointer', padding: 0 }}
               >
                 + Add / Change Address
@@ -491,15 +604,23 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
             </div>
 
             {selectedAddress ? (
-              <div style={{ backgroundColor: '#f0fdf4', padding: '12px 14px', borderRadius: '12px', border: '1px solid #dcfce7' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px' }}>
+              <div style={{ backgroundColor: isDeliveryOutOfRange ? '#fef2f2' : '#f0fdf4', padding: '12px 14px', borderRadius: '12px', border: isDeliveryOutOfRange ? '1px solid #fecaca' : '1px solid #dcfce7' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '4px', gap: '6px', flexWrap: 'wrap' }}>
                   <span style={{ fontWeight: '900', color: '#0f172a', fontSize: '0.95rem' }}>
                     {selectedAddress.label === 'Home' ? '🏠' : selectedAddress.label === 'Work' ? '🏢' : '📍'} {selectedAddress.label || 'Home'}
                   </span>
-                  {selectedAddress.latitude && (
+                  {hasSelectedAddressCoords ? (
                     <span style={{ background: '#dcfce7', color: '#15803d', fontSize: '0.65rem', fontWeight: '900', padding: '2px 6px', borderRadius: '6px' }}>
                       📍 Exact GPS Linked
                     </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openEditAddressGpsModal(selectedAddress)}
+                      style={{ background: '#fef3c7', color: '#92400e', border: '1px solid #f59e0b', fontSize: '0.68rem', fontWeight: '900', padding: '3px 8px', borderRadius: '6px', cursor: 'pointer' }}
+                    >
+                      ⚠️ Pin GPS Required
+                    </button>
                   )}
                 </div>
                 <div style={{ fontSize: '0.85rem', color: '#334155', fontWeight: '600', lineHeight: 1.35 }}>
@@ -512,6 +633,14 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
                 )}
                 <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px', fontWeight: '700' }}>
                   Pincode: {selectedAddress.pincode || user?.pincode}
+                  {selectedAddress.phone && (
+                    <span style={{ marginLeft: '8px', color: '#334155' }}>• 📞 {selectedAddress.phone}</span>
+                  )}
+                  {deliveryDistanceKm !== null && (
+                    <span style={{ marginLeft: '8px', color: isDeliveryOutOfRange ? '#b91c1c' : '#15803d', fontWeight: '800' }}>
+                      • {deliveryDistanceKm < 1 ? `${Math.round(deliveryDistanceKm * 1000)} m` : `${deliveryDistanceKm.toFixed(1)} km`} away
+                    </span>
+                  )}
                 </div>
 
                 {addresses.length > 1 && (
@@ -526,7 +655,7 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
                     >
                       {addresses.map(a => (
                         <option key={a._id} value={a._id}>
-                          {a.label} - {a.line1} ({a.pincode})
+                          {a.label} - {a.line1} ({a.pincode}){hasValidCoords(a) ? '' : ' [Needs GPS]'}
                         </option>
                       ))}
                     </select>
@@ -540,11 +669,30 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
                 </p>
                 <button
                   type="button"
-                  onClick={() => setShowAddressModal(true)}
+                  onClick={openNewAddressModal}
                   style={{ background: '#16a34a', color: '#fff', border: 'none', padding: '10px 18px', borderRadius: '10px', fontWeight: '800', fontSize: '0.85rem', cursor: 'pointer', boxShadow: '0 3px 10px rgba(22,163,74,0.3)' }}
                 >
                   📍 Add Delivery Address & GPS
                 </button>
+              </div>
+            )}
+
+            {isDeliveryMissingGps && (
+              <div style={{ marginTop: '10px', backgroundColor: '#fffbeb', border: '1px solid #fde68a', color: '#92400e', padding: '10px 12px', borderRadius: '10px', fontSize: '0.78rem', fontWeight: '800', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <span>📍 GPS or Map Pin is required for Home Delivery.</span>
+                <button
+                  type="button"
+                  onClick={() => openEditAddressGpsModal(selectedAddress)}
+                  style={{ background: '#d97706', color: '#fff', border: 'none', padding: '5px 10px', borderRadius: '7px', fontWeight: '800', fontSize: '0.74rem', cursor: 'pointer' }}
+                >
+                  Pin on Map
+                </button>
+              </div>
+            )}
+
+            {isDeliveryOutOfRange && (
+              <div style={{ marginTop: '10px', backgroundColor: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', padding: '8px 12px', borderRadius: '10px', fontSize: '0.78rem', fontWeight: '800' }}>
+                🚫 This address is {deliveryDistanceKm.toFixed(1)} km away. {targetShop?.name || 'This shop'} delivers within {deliveryMaxDistanceKm} km only — choose a closer address or switch to Store Pickup.
               </div>
             )}
 
@@ -857,7 +1005,7 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
       <div style={{ position: 'fixed', bottom: '65px', left: 0, right: 0, backgroundColor: 'rgba(255, 255, 255, 0.9)', backdropFilter: 'blur(10px)', padding: '16px', borderTop: '1px solid rgba(0,0,0,0.05)', zIndex: 999 }}>
         <button
           onClick={proceedToCheckout}
-          disabled={hasOutOfStock || !targetShop || (targetShop && !targetShop.isOpen && targetShop.acceptsPreOrders === false) || (targetShop && !targetShop.isOpen && !preOrderChecked) || isDeliveryBelowMin}
+          disabled={hasOutOfStock || !targetShop || (targetShop && !targetShop.isOpen && targetShop.acceptsPreOrders === false) || (targetShop && !targetShop.isOpen && !preOrderChecked) || isDeliveryBelowMin || isDeliveryOutOfRange}
           style={{
             width: '100%',
             maxWidth: '800px',
@@ -866,29 +1014,33 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
             justifyContent: 'space-between',
             alignItems: 'center',
             padding: '18px 24px',
-            backgroundColor: (!hasOutOfStock && !isDeliveryBelowMin && targetShop && (targetShop.isOpen || preOrderChecked)) ? '#16a34a' : '#cbd5e1',
+            backgroundColor: (!hasOutOfStock && !isDeliveryBelowMin && !isDeliveryOutOfRange && targetShop && (targetShop.isOpen || preOrderChecked)) ? '#16a34a' : '#cbd5e1',
             color: 'white',
             border: 'none',
             borderRadius: '16px',
             fontWeight: '900',
             fontSize: '1.15rem',
-            cursor: (!hasOutOfStock && !isDeliveryBelowMin && targetShop && (targetShop.isOpen || preOrderChecked)) ? 'pointer' : 'not-allowed',
-            boxShadow: (!hasOutOfStock && !isDeliveryBelowMin && targetShop && (targetShop.isOpen || preOrderChecked)) ? '0 8px 25px rgba(22, 163, 74, 0.35)' : 'none',
+            cursor: (!hasOutOfStock && !isDeliveryBelowMin && !isDeliveryOutOfRange && targetShop && (targetShop.isOpen || preOrderChecked)) ? 'pointer' : 'not-allowed',
+            boxShadow: (!hasOutOfStock && !isDeliveryBelowMin && !isDeliveryOutOfRange && targetShop && (targetShop.isOpen || preOrderChecked)) ? '0 8px 25px rgba(22, 163, 74, 0.35)' : 'none',
             transition: 'all 0.2s ease'
           }}
         >
           <span>
             {hasOutOfStock
               ? 'Remove out-of-stock items'
-              : isDeliveryBelowMin
-                ? `Add ₹${(deliveryMinOrder - itemTotal).toFixed(0)} more for Delivery`
-                : (fulfillmentType === 'DELIVERY' && !selectedAddress)
-                  ? 'Add Delivery Address'
-                  : (targetShop && !targetShop.isOpen)
-                    ? 'Place Pre-Order'
-                    : (fulfillmentType === 'DELIVERY')
-                      ? 'Proceed to Pay 🛵'
-                      : 'Choose Pickup Time 🏃‍♂️'}
+              : isDeliveryOutOfRange
+                ? `Outside ${deliveryMaxDistanceKm} km delivery radius`
+                : isDeliveryBelowMin
+                  ? `Add ₹${(deliveryMinOrder - itemTotal).toFixed(0)} more for Delivery`
+                  : (fulfillmentType === 'DELIVERY' && !selectedAddress)
+                    ? 'Add Delivery Address'
+                    : isDeliveryMissingGps
+                      ? 'Pin GPS Location for Delivery 📍'
+                      : (targetShop && !targetShop.isOpen)
+                        ? 'Place Pre-Order'
+                        : (fulfillmentType === 'DELIVERY')
+                          ? 'Proceed to Pay 🛵'
+                          : 'Choose Pickup Time 🏃‍♂️'}
           </span>
           <span>₹{grandTotal.toFixed(2)} ›</span>
         </button>
@@ -899,10 +1051,12 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0,0,0,0.6)', backdropFilter: 'blur(4px)', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '16px', zIndex: 1100 }}>
           <div style={{ backgroundColor: '#fff', borderRadius: '24px', padding: '24px', width: '100%', maxWidth: '480px', boxShadow: '0 20px 40px rgba(0,0,0,0.2)', maxHeight: '90vh', overflowY: 'auto' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-              <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: '900', color: '#0f172a' }}>📍 Add Delivery Address</h3>
+              <h3 style={{ margin: 0, fontSize: '1.2rem', fontWeight: '900', color: '#0f172a' }}>
+                {editingAddressId ? '📍 Pin GPS Location for Address' : '📍 Add Delivery Address'}
+              </h3>
               <button
                 type="button"
-                onClick={() => setShowAddressModal(false)}
+                onClick={() => { setShowAddressModal(false); setEditingAddressId(null); }}
                 style={{ background: 'none', border: 'none', fontSize: '1.4rem', cursor: 'pointer', color: '#64748b' }}
               >
                 ✕
@@ -1041,10 +1195,25 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
                 />
               </div>
 
+              <div>
+                <label style={{ fontSize: '0.8rem', fontWeight: '800', color: '#334155', display: 'block', marginBottom: '6px' }}>
+                  Receiver Phone (Optional)
+                </label>
+                <input
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={10}
+                  placeholder="10-digit mobile if ordering for someone else"
+                  value={newAddressForm.phone}
+                  onChange={(e) => setNewAddressForm(prev => ({ ...prev, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: '10px', border: '1px solid #cbd5e1', fontSize: '0.9rem' }}
+                />
+              </div>
+
               <div style={{ display: 'flex', gap: '10px', marginTop: '10px' }}>
                 <button
                   type="button"
-                  onClick={() => setShowAddressModal(false)}
+                  onClick={() => { setShowAddressModal(false); setEditingAddressId(null); }}
                   style={{ flex: 1, padding: '12px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#f8fafc', color: '#475569', fontWeight: '800', cursor: 'pointer' }}
                 >
                   Cancel
@@ -1071,7 +1240,11 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
             setShowPhoneModal(false);
             if (fulfillmentType === 'DELIVERY') {
               if (!selectedAddress) {
-                setShowAddressModal(true);
+                openNewAddressModal();
+              } else if (isDeliveryMissingGps) {
+                openEditAddressGpsModal(selectedAddress);
+              } else if (isDeliveryOutOfRange) {
+                alert(`Your selected address is ${deliveryDistanceKm.toFixed(1)} km away. This shop delivers within ${deliveryMaxDistanceKm} km only.`);
               } else {
                 setStep('payment');
               }

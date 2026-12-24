@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { cdnImage } from './utils/cloudinaryUrl.js';
 import StorefrontIcon from './ui/StorefrontIcon.jsx';
+import { getShopGoogleMapsUrl } from './utils/geolocation.js';
 
 export default function ShopDetail({ shop, onBack, onSetPrimary }) {
   const [reviews, setReviews] = useState([]);
@@ -25,6 +26,12 @@ export default function ShopDetail({ shop, onBack, onSetPrimary }) {
 
   if (!shop) return null;
 
+  const mapsUrl = getShopGoogleMapsUrl(shop);
+  const hasDelivery = Boolean(shop.deliveryEnabledByAdmin && shop.deliveryActive);
+  const distLabel = typeof shop.distanceKm === 'number' && Number.isFinite(shop.distanceKm)
+    ? (shop.distanceKm < 1 ? `${Math.round(shop.distanceKm * 1000)} m away` : `${shop.distanceKm.toFixed(1)} km away`)
+    : null;
+
   return (
     <div style={{ backgroundColor: '#f8fafc', minHeight: '100vh', fontFamily: 'sans-serif' }}>
       {/* Header Image */}
@@ -37,10 +44,18 @@ export default function ShopDetail({ shop, onBack, onSetPrimary }) {
       <div style={{ marginTop: '-30px', backgroundColor: 'white', borderRadius: '30px 30px 0 0', padding: '24px 24px 100px 24px', position: 'relative', boxShadow: '0 -10px 30px rgba(0,0,0,0.05)' }}>
         <h1 style={{ fontSize: '1.8rem', fontWeight: '900', color: '#0f172a', margin: '0 0 10px 0' }}>{shop.name}</h1>
         
-        <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', marginBottom: '20px' }}>
             <span style={{ backgroundColor: '#f0fdf4', color: '#166534', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: '800' }}>⭐ {shop.rating?.toFixed(1) || "5.0"} Rating</span>
             <span style={{ backgroundColor: '#eff6ff', color: '#1e40af', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: '800' }}>📦 {shop.totalOrdersFulfilled || '0'}+ Orders</span>
             <span style={{ backgroundColor: '#f3f4f6', color: '#4b5563', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: '800' }}>📍 {shop.pincode}</span>
+            {distLabel && (
+              <span style={{ backgroundColor: '#f0fdf4', color: '#15803d', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: '800' }}>🚶 {distLabel}</span>
+            )}
+            {hasDelivery && (
+              <span style={{ backgroundColor: '#ecfeff', color: '#0e7490', padding: '6px 12px', borderRadius: '8px', fontSize: '0.8rem', fontWeight: '800' }}>
+                🛵 Delivery ~{shop.deliveryEstimatedMins || 30}m {Number(shop.deliveryFee || 0) === 0 ? '(FREE)' : `(₹${shop.deliveryFee})`}
+              </span>
+            )}
         </div>
 
         {/* 🏪 RATING SUMMARY CARD */}
@@ -65,6 +80,30 @@ export default function ShopDetail({ shop, onBack, onSetPrimary }) {
           <div>
             <div style={{ color: '#94a3b8', fontSize: '0.7rem', fontWeight: '800', marginBottom: '6px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>Store Address</div>
             <div style={{ color: '#1e293b', fontWeight: '600', lineHeight: '1.5' }}>{shop.fullAddress || "Address details not provided by owner."}</div>
+            {mapsUrl && (
+              <a
+                href={mapsUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  marginTop: '10px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '7px',
+                  padding: '9px 14px',
+                  backgroundColor: '#eff6ff',
+                  color: '#1d4ed8',
+                  border: '1px solid #bfdbfe',
+                  borderRadius: '10px',
+                  fontSize: '0.84rem',
+                  fontWeight: '800',
+                  textDecoration: 'none',
+                }}
+              >
+                <span>🗺️</span>
+                <span>Open Shop Location in Google Maps ↗</span>
+              </a>
+            )}
           </div>
           
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '15px' }}>

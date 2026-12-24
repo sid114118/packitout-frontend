@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useToast } from '../../ui/DialogProvider.jsx';
-import { detectCurrentPosition } from '../../utils/geolocation.js';
+import { detectCurrentPosition, reverseGeocode, searchPlaces } from '../../utils/geolocation.js';
 import LocationMapPicker from '../ui/LocationMapPicker.jsx';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
@@ -10,6 +10,29 @@ export default function ShopLocationBanner({ shopData, onShopUpdated }) {
   const [busy, setBusy] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [draftCoords, setDraftCoords] = useState({ latitude: null, longitude: null });
+  const [resolvedPlace, setResolvedPlace] = useState('');
+  const geoTimerRef = useRef(null);
+
+  const resolvePlaceLabel = useCallback((lat, lng, immediate = false) => {
+    clearTimeout(geoTimerRef.current);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+      setResolvedPlace('');
+      return;
+    }
+    const run = async () => {
+      const geo = await reverseGeocode(lat, lng);
+      if (geo && (geo.line1 || geo.line2 || geo.pincode)) {
+        const text = [geo.line1 || geo.line2, geo.pincode].filter(Boolean).join(' · ');
+        setResolvedPlace(text);
+      } else {
+        setResolvedPlace('');
+      }
+    };
+    if (immediate) run();
+    else geoTimerRef.current = setTimeout(run, 350);
+  }, []);
+
+  useEffect(() => () => clearTimeout(geoTimerRef.current), []);
 
   const hasLocation = Array.isArray(shopData?.location?.coordinates)
     && shopData.location.coordinates.length === 2
@@ -59,20 +82,29 @@ export default function ShopLocationBanner({ shopData, onShopUpdated }) {
 
   const openMapModal = async () => {
     if (hasLocation) {
-      setDraftCoords({
-        latitude: shopData.location.coordinates[1],
-        longitude: shopData.location.coordinates[0],
-      });
+      const lat = shopData.location.coordinates[1];
+      const lng = shopData.location.coordinates[0];
+      setDraftCoords({ latitude: lat, longitude: lng });
       setMapOpen(true);
+      resolvePlaceLabel(lat, lng, true);
       return;
     }
     setDraftCoords({ latitude: null, longitude: null });
+    setResolvedPlace('');
     setMapOpen(true);
     try {
       const coords = await detectCurrentPosition();
       setDraftCoords({ latitude: coords.latitude, longitude: coords.longitude });
+      resolvePlaceLabel(coords.latitude, coords.longitude, true);
     } catch {
-      // Map opens with default center so shopkeeper can still pick manually.
+      const fallbackQuery = [shopData?.fullAddress, shopData?.pincode].filter(Boolean).join(' ').trim();
+      if (fallbackQuery) {
+        const hits = await searchPlaces(fallbackQuery).catch(() => []);
+        if (hits.length > 0) {
+          setDraftCoords({ latitude: hits[0].latitude, longitude: hits[0].longitude });
+          resolvePlaceLabel(hits[0].latitude, hits[0].longitude, true);
+        }
+      }
     }
   };
 
@@ -130,12 +162,22 @@ export default function ShopLocationBanner({ shopData, onShopUpdated }) {
         <LocationMapPicker
           latitude={draftCoords.latitude}
           longitude={draftCoords.longitude}
-          onChange={(c) => setDraftCoords({ latitude: c.latitude, longitude: c.longitude })}
+          onChange={(c) => {
+            setDraftCoords({ latitude: c.latitude, longitude: c.longitude });
+            resolvePlaceLabel(c.latitude, c.longitude, c.source !== 'map');
+          }}
           height={260}
         />
         {Number.isFinite(draftCoords.latitude) && (
-          <div style={{ marginTop: 8, fontSize: '0.75rem', color: '#15803d', fontWeight: 700, textAlign: 'center' }}>
-            Selected: {draftCoords.latitude.toFixed(5)}, {draftCoords.longitude.toFixed(5)}
+          <div style={{ marginTop: 8, textAlign: 'center' }}>
+            <div style={{ fontSize: '0.75rem', color: '#15803d', fontWeight: 700 }}>
+              Selected: {draftCoords.latitude.toFixed(5)}, {draftCoords.longitude.toFixed(5)}
+            </div>
+            {resolvedPlace && (
+              <div style={{ fontSize: '0.74rem', color: '#334155', fontWeight: 600, marginTop: 2 }}>
+                📍 {resolvedPlace}
+              </div>
+            )}
           </div>
         )}
         <div style={{ display: 'flex', gap: 10, marginTop: 12 }}>

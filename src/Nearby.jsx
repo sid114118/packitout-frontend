@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { cdnImage } from './utils/cloudinaryUrl.js';
 import StorefrontIcon from './ui/StorefrontIcon.jsx';
+import { getShopGoogleMapsUrl } from './utils/geolocation.js';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
 
@@ -136,7 +137,7 @@ export default function Nearby({ user, onSelectShop }) {
           Shops around the corner
         </h2>
         <div style={{ fontSize: '0.82rem', color: '#64748b', fontWeight: 600, marginTop: '4px' }}>
-          {shops.length > 0 ? `${shops.length} ${shops.length === 1 ? 'shop' : 'shops'} ready for pickup` : 'Looking for stores near you'}
+          {shops.length > 0 ? `${shops.length} ${shops.length === 1 ? 'shop' : 'shops'} ready for pickup & delivery` : 'Looking for stores near you'}
         </div>
       </div>
 
@@ -150,13 +151,21 @@ export default function Nearby({ user, onSelectShop }) {
           const initial = (shop.name || '?').trim().charAt(0).toUpperCase();
           const rating = Number(shop.rating) || 5.0;
           const distanceLabel = formatDistance(shop.distanceKm) || shop.distance;
+          const mapsUrl = getShopGoogleMapsUrl(shop);
           return (
-            <button
+            <div
               key={shop._id}
+              role="button"
+              tabIndex={0}
               className="pio-joyride-shop"
               onClick={() => onSelectShop(shop)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelectShop(shop);
+                }
+              }}
               style={{
-                appearance: 'none',
                 textAlign: 'left',
                 padding: 0,
                 backgroundColor: '#fff',
@@ -249,7 +258,9 @@ export default function Nearby({ user, onSelectShop }) {
                     <circle cx="12" cy="12" r="9" />
                     <polyline points="12 7 12 12 15 14" />
                   </svg>
-                  {shop.deliveryEta || '15-20 min'}
+                  {(shop.deliveryEnabledByAdmin && shop.deliveryActive)
+                    ? `🛵 ~${shop.deliveryEstimatedMins || 30} min`
+                    : (shop.deliveryEta || '15-20 min')}
                 </div>
               </div>
 
@@ -264,30 +275,58 @@ export default function Nearby({ user, onSelectShop }) {
                   {shop.name}
                 </div>
                 <div style={{
-                  display: 'flex', alignItems: 'center', gap: '8px',
+                  display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px',
                   fontSize: '0.72rem', color: '#64748b', fontWeight: 700,
                 }}>
-                  <span style={{
-                    display: 'inline-flex', alignItems: 'center', gap: '3px',
-                    background: '#f0fdf4', color: '#15803d',
-                    padding: '2px 7px', borderRadius: '999px',
-                    border: '1px solid #bbf7d0',
-                  }}>
-                    <svg width="10" height="10" viewBox="0 0 24 24" fill="#15803d" aria-hidden="true">
-                      <path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.7 7-6.3-3.9-6.3 3.9 1.7-7L2 9.2l7.1-.6L12 2z" />
-                    </svg>
-                    {rating.toFixed(1)}
-                  </span>
-                  {distanceLabel ? (
-                    <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                      {distanceLabel}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0, flex: 1 }}>
+                    <span style={{
+                      display: 'inline-flex', alignItems: 'center', gap: '3px',
+                      background: '#f0fdf4', color: '#15803d',
+                      padding: '2px 7px', borderRadius: '999px',
+                      border: '1px solid #bbf7d0',
+                      flexShrink: 0,
+                    }}>
+                      <svg width="10" height="10" viewBox="0 0 24 24" fill="#15803d" aria-hidden="true">
+                        <path d="M12 2l2.9 6.6 7.1.6-5.4 4.7 1.7 7-6.3-3.9-6.3 3.9 1.7-7L2 9.2l7.1-.6L12 2z" />
+                      </svg>
+                      {rating.toFixed(1)}
                     </span>
-                  ) : (
-                    <span style={{ color: '#16a34a' }}>Local store</span>
+                    {distanceLabel ? (
+                      <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {distanceLabel}
+                      </span>
+                    ) : (
+                      <span style={{ color: '#16a34a' }}>Local store</span>
+                    )}
+                  </div>
+                  {mapsUrl && (
+                    <a
+                      href={mapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      title={`Open ${shop.name} in Google Maps`}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '3px',
+                        padding: '3px 7px',
+                        borderRadius: '999px',
+                        backgroundColor: '#eff6ff',
+                        color: '#1d4ed8',
+                        border: '1px solid #bfdbfe',
+                        fontSize: '0.66rem',
+                        fontWeight: 800,
+                        textDecoration: 'none',
+                        flexShrink: 0,
+                      }}
+                    >
+                      🗺️ Map
+                    </a>
                   )}
                 </div>
               </div>
-            </button>
+            </div>
           );
         })}
       </div>

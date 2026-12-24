@@ -23,6 +23,7 @@ export default function OrderSuccess() {
   }, []);
 
   const shortId = lastOrder?._id ? String(lastOrder._id).slice(-5).toUpperCase() : null;
+  const isDelivery = lastOrder?.fulfillmentType === 'DELIVERY';
 
   return (
     <div style={{ 
@@ -50,17 +51,23 @@ export default function OrderSuccess() {
         <div style={{ fontSize: '4.5rem', marginBottom: '8px', animation: 'popIn 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275)' }}>🎉</div>
         <h1 style={{ fontSize: '2.1rem', fontWeight: '900', marginBottom: '8px', letterSpacing: '-0.5px' }}>Order Placed!</h1>
         <p style={{ fontSize: '1rem', opacity: 0.92, marginBottom: '26px', maxWidth: '310px', lineHeight: '1.4' }}>
-          Your neighborhood shop has received your order{shortId ? ` (#${shortId})` : ''} and is packing it now.
+          {isDelivery
+            ? `Your neighborhood shop has received your delivery order${shortId ? ` (#${shortId})` : ''} and is packing it now.`
+            : `Your neighborhood shop has received your order${shortId ? ` (#${shortId})` : ''} and is packing it now.`}
         </p>
         
         {/* 📦 Floating Action Card */}
         <div style={{ backgroundColor: 'white', color: '#111827', borderRadius: '20px', padding: '22px', width: '100%', maxWidth: '340px', boxShadow: '0 20px 40px rgba(0,0,0,0.2)' }}>
-            <div style={{ fontSize: '3.2rem', marginBottom: '6px' }}>🛵</div>
+            <div style={{ fontSize: '3.2rem', marginBottom: '6px' }}>{isDelivery ? '🛵' : '🛍️'}</div>
             <h3 style={{ margin: '0 0 6px 0', fontWeight: '900', fontSize: '1.25rem' }}>
-              {shortId ? `Pickup Token #${shortId}` : 'Order received'}
+              {isDelivery
+                ? (lastOrder?.deliveryOtp ? `Delivery OTP: ${lastOrder.deliveryOtp}` : (shortId ? `Delivery Order #${shortId}` : 'Delivery order received'))
+                : (shortId ? `Pickup Token #${shortId}` : 'Order received')}
             </h3>
             <p style={{ margin: '0 0 18px 0', fontSize: '0.86rem', color: '#64748b', fontWeight: '600' }}>
-              Track live packing status or share your digital bill directly on WhatsApp.
+              {isDelivery
+                ? 'Share this 4-digit OTP with the delivery partner when your order arrives.'
+                : 'Track live packing status or share your digital bill directly on WhatsApp.'}
             </p>
 
             {lastOrder && (

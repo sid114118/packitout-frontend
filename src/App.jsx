@@ -18,6 +18,8 @@ const AdminDashboard = lazy(() => import('./AdminDashboard.jsx'));
 const AdminLogin = lazy(() => import('./AdminLogin.jsx'));
 const ShopDashboard = lazy(() => import('./ShopDashboard.jsx'));
 const ShopLogin = lazy(() => import('./ShopLogin.jsx'));
+const RiderDashboard = lazy(() => import('./RiderDashboard.jsx'));
+const RiderLogin = lazy(() => import('./RiderLogin.jsx'));
 const UserDashboard = lazy(() => import('./UserDashboard.jsx'));
 const OrdersPage = lazy(() => import('./OrdersPage.jsx'));
 const UserAuth = lazy(() => import('./UserAuth.jsx'));
@@ -143,6 +145,12 @@ export default function App() {
   const [isShopAuthenticated, setIsShopAuthenticated] = useState(() => {
     try {
       const saved = localStorage.getItem("packitout_shop");
+      return saved ? JSON.parse(saved) : null;
+    } catch { return null; }
+  });
+  const [riderSession, setRiderSession] = useState(() => {
+    try {
+      const saved = localStorage.getItem("packitout_rider");
       return saved ? JSON.parse(saved) : null;
     } catch { return null; }
   });
@@ -414,6 +422,7 @@ export default function App() {
 
       if (hash === "#admin") setCurrentView("admin");
       else if (hash === "#shop") setCurrentView("shop");
+      else if (hash === "#rider") setCurrentView("rider");
       else if (hash === "#account") setCurrentView("account");
       else if (hash === "#orders") setCurrentView("orders");
       else if (hash === "#cart") setCurrentView("cart");
@@ -690,6 +699,25 @@ export default function App() {
     window.location.hash = "#shop";
   };
 
+  const handleRiderLogin = (sessionData) => {
+    setRiderSession(sessionData);
+    if (sessionData?.rider?._id) {
+      loadOneSignal()
+        .then(OneSignal => OneSignal.login(sessionData.rider._id.toString()))
+        .catch(err => console.log("OneSignal Rider Login Error", err));
+    }
+  };
+
+  const handleRiderLogout = () => {
+    setRiderSession(null);
+    try { localStorage.removeItem("packitout_rider"); } catch {}
+    loadOneSignal()
+      .then(OneSignal => OneSignal.logout())
+      .catch(err => console.log("OneSignal Rider Logout Error", err));
+    setCurrentView("rider");
+    window.location.hash = "#rider";
+  };
+
   const handleSetPrimaryShop = async (shopId, { fromQr = false, pinOverride = "" } = {}) => {
     const shopName = viewingShop?.name || "";
     const rawPin = pinOverride || viewingShop?.pincode || "";
@@ -752,6 +780,10 @@ export default function App() {
     if (currentView === "shop") {
       if (!isShopAuthenticated) return <ShopLogin onLogin={handleShopLogin} />;
       return <ShopDashboard user={isShopAuthenticated} onExit={handleShopLogout} />;
+    }
+    if (currentView === "rider") {
+      if (!riderSession) return <RiderLogin onLogin={handleRiderLogin} />;
+      return <RiderDashboard session={riderSession} onLogout={handleRiderLogout} />;
     }
     if (currentView === "account") {
       if (!loggedInUser) return <UserAuth onLoginSuccess={handleUserLogin} />;

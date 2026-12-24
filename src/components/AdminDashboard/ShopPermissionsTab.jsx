@@ -83,6 +83,14 @@ const PERMISSIONS = [
     onBg: '#dcfce7',
     onColor: '#166534',
   },
+  {
+    field: 'canUseDeliveryStaff',
+    label: '👥 Delivery Staff & Rider App',
+    desc: 'Add delivery boys with Rider PIN login & COD cash tracking',
+    defaultOn: false,
+    onBg: '#dbeafe',
+    onColor: '#1e40af',
+  },
 ];
 
 const isPermEnabled = (shop, perm) => {
@@ -109,6 +117,7 @@ export default function ShopPermissionsTab({ shops = [], onShopsChanged }) {
       if (filterMode === 'mrp_off') return shop.canEditMrp === false;
       if (filterMode === 'req_off') return shop.canRequestCatalogItems === false;
       if (filterMode === 'pos_on') return Boolean(shop.canUseCounterPos);
+      if (filterMode === 'delivery_staff_on') return Boolean(shop.canUseDeliveryStaff);
       return true;
     });
   }, [shops, search, filterMode]);
@@ -174,6 +183,7 @@ export default function ShopPermissionsTab({ shops = [], onShopsChanged }) {
           { id: 'mrp_off', label: '🏷️ Change MRP OFF' },
           { id: 'req_off', label: '📩 Send-to-Admin OFF' },
           { id: 'pos_on', label: '⚡ Counter POS ON' },
+          { id: 'delivery_staff_on', label: '👥 Delivery Staff ON' },
         ].map((f) => (
           <button
             key={f.id}

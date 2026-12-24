@@ -16,6 +16,7 @@ import RequestsTab from './components/ShopDashboard/RequestsTab.jsx';
 import CombosTab from './components/ShopDashboard/CombosTab.jsx';
 import CounterPosTab from './components/ShopDashboard/CounterPosTab.jsx';
 import KhataTab from './components/ShopDashboard/KhataTab.jsx';
+import DeliveryTeamTab from './components/ShopDashboard/DeliveryTeamTab.jsx';
 import { cdnImage } from './utils/cloudinaryUrl.js';
 import { shopFetch, BASE_URL } from './utils/api.js';
 import { playArrivalBell } from './utils/orderAlarm.js';
@@ -356,7 +357,7 @@ export default function ShopDashboard({ user, onExit }) {
   // Auth: every order mutation now carries the shop's bearer token. Cancel
   // intent is routed to the dedicated /shop-cancel endpoint so coin refunds
   // always fire — never via PATCH.
-  const updateOrderStatus = async (orderId, newStatus) => {
+  const updateOrderStatus = async (orderId, newStatus, extraBody = {}) => {
     const authHeader = shopData.sessionToken ? { "Authorization": `Bearer ${shopData.sessionToken}` } : {};
     const isCancel = /cancel|reject/i.test(newStatus);
 
@@ -367,7 +368,9 @@ export default function ShopDashboard({ user, onExit }) {
       // 2. Tell the server
       const url = isCancel ? `${BASE_URL}/orders/${orderId}/shop-cancel` : `${BASE_URL}/orders/${orderId}`;
       const method = isCancel ? "POST" : "PATCH";
-      const body = isCancel ? JSON.stringify({ reason: 'Cancelled by shop' }) : JSON.stringify({ status: newStatus });
+      const body = isCancel
+        ? JSON.stringify({ reason: 'Cancelled by shop' })
+        : JSON.stringify({ status: newStatus, ...(extraBody || {}) });
 
       const res = await fetch(url, {
         method,
@@ -765,6 +768,7 @@ export default function ShopDashboard({ user, onExit }) {
       {/* 🗂️ TAB NAVIGATION */}
       <div style={{ display: 'flex', backgroundColor: '#1e293b', padding: '10px 15px', gap: '10px', overflowX: 'auto', whiteSpace: 'nowrap', borderBottom: '1px solid #334155' }}>
         <button onClick={() => setActiveTab("orders")} style={tabStyle(activeTab === "orders")}>📦 Live Orders ({orders.filter(o => o?.orderSource !== 'POS').length})</button>
+        <button onClick={() => setActiveTab("delivery_team")} style={{ ...tabStyle(activeTab === "delivery_team"), backgroundColor: activeTab === "delivery_team" ? '#0284c7' : '#0c4a6e', color: '#fff', border: '1px solid #38bdf8' }}>🛵 Delivery Team {shopData.canUseDeliveryStaff ? '🟢' : '🔒'}</button>
         <button onClick={() => setActiveTab("pos")} style={{ ...tabStyle(activeTab === "pos"), backgroundColor: activeTab === "pos" ? '#059669' : '#064e3b', color: '#fff', border: '1px solid #34d399' }}>⚡ Counter POS {shopData.canUseCounterPos ? '🟢' : '🔒'}</button>
         <button
           onClick={() => setActiveTab("khata")}
@@ -796,7 +800,14 @@ export default function ShopDashboard({ user, onExit }) {
 
       <ShopLocationBanner shopData={shopData} onShopUpdated={updateShopDataSafe} />
 
-      <div style={{ padding: '15px', maxWidth: (activeTab === "pos" || activeTab === "khata") ? '1140px' : '800px', margin: '0 auto' }}>
+      <div style={{ padding: '15px', maxWidth: (activeTab === "pos" || activeTab === "khata" || activeTab === "delivery_team") ? '1140px' : '800px', margin: '0 auto' }}>
+        {activeTab === "delivery_team" && (
+          <DeliveryTeamTab
+            shopData={shopData}
+            orders={orders}
+            refreshOrders={fetchOrders}
+          />
+        )}
         {activeTab === "pos" && (
           <CounterPosTab
             shopData={shopData}

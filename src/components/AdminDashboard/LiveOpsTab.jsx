@@ -8,6 +8,7 @@ import { adminFetch } from '../../utils/api.js';
 const PENDING_STALL_MS  = 2  * 60 * 1000;  // shop hasn't accepted
 const ACCEPTED_STALL_MS = 30 * 60 * 1000;  // accepted but stuck in Packing / hasn't marked Ready
 const READY_STALL_MS    = 10 * 60 * 1000;  // marked Ready but customer hasn't picked up
+const DELIVERY_STALL_MS = 45 * 60 * 1000;  // out for delivery too long without OTP handover
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
 
@@ -39,6 +40,14 @@ const classifyProblem = (order, now) => {
     const ageMs = now - new Date(order.createdAt).getTime();
     if (ageMs >= PENDING_STALL_MS) {
       return { kind: 'stalled_pending', stalledFor: ageMs, severity: 'high' };
+    }
+    return null;
+  }
+
+  if (/out for delivery|out_for_delivery/i.test(status)) {
+    const sinceMs = now - enteredCurrentStatusAt(order);
+    if (sinceMs >= DELIVERY_STALL_MS) {
+      return { kind: 'slow_delivery', stalledFor: sinceMs, severity: 'medium' };
     }
     return null;
   }
@@ -254,6 +263,7 @@ function ProblemCard({ order, problem, acting, noteDraft, onNoteChange, onForceA
     stalled_pending: 'STALLED — shop has not accepted',
     slow_packing:    'SLOW — shop accepted but not yet Ready',
     unpicked_ready:  'NOT PICKED UP — customer hasn\'t collected',
+    slow_delivery:   'SLOW DELIVERY — out for delivery > 45 min without OTP',
   }[problem.kind] || 'STALLED';
 
   return (

@@ -132,3 +132,118 @@ export async function reverseGeocode(latitude, longitude) {
     return null;
   }
 }
+
+/**
+ * Parse pasted lat/lng coordinates or Google Maps URLs containing @lat,lng, q=lat,lng, or !3dlat!4dlng.
+ *
+ * @param {string} raw
+ * @returns {{latitude: number, longitude: number} | null}
+ */
+export function parseLatLngInput(raw) {
+  const text = String(raw || '').trim();
+  if (!text) return null;
+
+  const patterns = [
+    /@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/,
+    /[?&](?:q|query|ll|destination)=(-?\d{1,2}\.\d+)(?:,|%2C)\s*(-?\d{1,3}\.\d+)/i,
+    /!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/,
+    /^\s*(-?\d{1,2}\.\d+)\s*[, ]\s*(-?\d{1,3}\.\d+)\s*$/,
+  ];
+
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m) {
+      const lat = Number(m[1]);
+      const lng = Number(m[2]);
+      if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) {
+        return { latitude: Number(lat.toFixed(6)), longitude: Number(lng.toFixed(6)) };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Search Indian places, markets, landmarks, streets, and pincodes by name.
+ * Uses backend Photon + Nominatim search proxy with direct Photon fallback.
+ *
+ * @param {string} query
+ * @param {number|null} biasLat
+ * @param {number|null} biasLng
+ * @returns {Promise<Array<{name: string, subtitle: string, label: string, latitude: number, longitude: number, pincode: string}>>}
+ */
+export async function searchPlaces(query, biasLat = null, biasLng = null) {
+  const q = String(query || '').trim();
+  if (q.length < 2) return [];
+
+  const parsedCoords = parseLatLngInput(q);
+  if (parsedCoords) {
+    return [{
+      name: `Pinned Coordinates (${parsedCoords.latitude.toFixed(5)}, ${parsedCoords.longitude.toFixed(5)})`,
+      subtitle: 'From pasted coordinates / map link',
+      label: `${parsedCoords.latitude.toFixed(5)}, ${parsedCoords.longitude.toFixed(5)}`,
+      latitude: parsedCoords.latitude,
+      longitude: parsedCoords.longitude,
+      pincode: '',
+    }];
+  }
+
+  const hasBias = Number.isFinite(biasLat) && Number.isFinite(biasLng);
+  const qs = `q=${encodeURIComponent(q)}${hasBias ? `&lat=${encodeURIComponent(biasLat)}&lng=${encodeURIComponent(biasLng)}` : ''}`;
+
+  try {
+    const res = await fetch(`${BASE_URL}/geocode/search?${qs}`);
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data) && data.length > 0) return data;
+    }
+  } catch { /* fall back to direct Photon below */ }
+
+  try {
+    const photonUrl = `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=6&lang=en&bbox=68.1,6.5,97.4,37.1${hasBias ? `&lat=${encodeURIComponent(biasLat)}&lon=${encodeURIComponent(biasLng)}` : ''}`;
+    const res = await fetch(photonUrl);
+    if (!res.ok) return [];
+    const json = await res.json();
+    const features = Array.isArray(json?.features) ? json.features : [];
+    return features
+      .map(f => {
+        const coords = f?.geometry?.coordinates;
+        if (!Array.isArray(coords) || coords.length < 2) return null;
+        const p = f.properties || {};
+        const title = p.name || p.street || p.locality || p.city || '';
+        const subtitle = [p.locality || p.suburb, p.city || p.county, p.state, p.postcode].filter(Boolean).join(', ');
+        return {
+          name: title || subtitle,
+          subtitle,
+          label: [title, subtitle].filter(Boolean).join(' · '),
+          latitude: Number(coords[1]),
+          longitude: Number(coords[0]),
+          pincode: /^\d{6}$/.test(String(p.postcode || '')) ? String(p.postcode) : '',
+        };
+      })
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Build a Google Maps directions or search URL for a shop.
+ * Uses exact GeoJSON coordinates [lng, lat] when available, falling back to address text.
+ *
+ * @param {object} shop
+ * @returns {string | null}
+ */
+export function getShopGoogleMapsUrl(shop) {
+  if (!shop) return null;
+  const coords = Array.isArray(shop?.location?.coordinates) ? shop.location.coordinates : null;
+  if (coords && coords.length === 2) {
+    const lng = Number(coords[0]);
+    const lat = Number(coords[1]);
+    if (Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0)) {
+      return `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`;
+    }
+  }
+  const query = [shop.name, shop.fullAddress, shop.pincode].filter(Boolean).join(', ').trim();
+  return query ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}` : null;
+}
