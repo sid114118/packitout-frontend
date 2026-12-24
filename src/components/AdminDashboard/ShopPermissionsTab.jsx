@@ -12,6 +12,14 @@ const PERMISSIONS = [
     onColor: '#1e40af',
   },
   {
+    field: 'canReassignBarcode',
+    label: '🔄 Replace Wrong Barcode',
+    desc: 'Allow shop to unlink/replace barcodes already on another item',
+    defaultOn: false,
+    onBg: '#fef3c7',
+    onColor: '#92400e',
+  },
+  {
     field: 'canRequestCatalogItems',
     label: '📩 Send Item to Admin',
     desc: 'Submit missing items + barcodes for Master Catalog',
@@ -96,6 +104,7 @@ export default function ShopPermissionsTab({ shops = [], onShopsChanged }) {
         if (!hay.includes(q)) return false;
       }
       if (filterMode === 'scanner_on') return Boolean(shop.canUseBarcodeScanner);
+      if (filterMode === 'reassign_on') return Boolean(shop.canReassignBarcode);
       if (filterMode === 'combos_off') return shop.canUseCombos === false;
       if (filterMode === 'mrp_off') return shop.canEditMrp === false;
       if (filterMode === 'req_off') return shop.canRequestCatalogItems === false;
@@ -160,6 +169,7 @@ export default function ShopPermissionsTab({ shops = [], onShopsChanged }) {
         {[
           { id: 'all', label: `All Shops (${shops.length})` },
           { id: 'scanner_on', label: '🔫 Barcode Scanner ON' },
+          { id: 'reassign_on', label: '🔄 Replace Barcode ON' },
           { id: 'combos_off', label: '🎁 Combos OFF' },
           { id: 'mrp_off', label: '🏷️ Change MRP OFF' },
           { id: 'req_off', label: '📩 Send-to-Admin OFF' },

@@ -1,23 +1,22 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { adminFetch } from '../../utils/api.js';
-import { useToast, usePrompt } from '../../ui/DialogProvider.jsx';
+import { useToast, usePrompt, useConfirm } from '../../ui/DialogProvider.jsx';
 import { cdnImage, handleImageError } from '../../utils/cloudinaryUrl.js';
-import { uploadAdminProductImage, exportRequestsToExcel } from '../../utils/adminProductHelpers.js';
+import {
+  CANONICAL_CATEGORIES,
+  uploadAdminProductImage,
+  exportRequestsToExcel,
+} from '../../utils/adminProductHelpers.js';
 import SubCategorySelect from '../ui/SubCategorySelect.jsx';
 import BrandSelect from '../ui/BrandSelect.jsx';
+import ExtraCategoryTags from '../ui/ExtraCategoryTags.jsx';
 
-const DEFAULT_CATEGORIES = [
-  "Breakfast Cereals", "Dairy,Bread & Eggs", "Fruits & Veg", "Atta & Rice", "Dal & Pulses",
-  "Oil,Ghee & Salt", "Sauces & Spreads", "Chips & Namkeen", "Drinks & Juices",
-  "Sweets & Chocolates", "Ice Creams", "Tea & Coffee", "Instant Food", "Bakery & Biscuits",
-  "Healthy & Diet Snacks", "Spices & Condiments", "Dry Fruits & Cereals", "Bath & Body",
-  "Beauty & Grooming", "Health & Pharma", "Cleaners & Repellents", "Baby Care",
-  "Pet Care", "Pooja Needs", "Home & Office"
-];
+const DEFAULT_CATEGORIES = CANONICAL_CATEGORIES;
 
 export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES, products = [] }) {
   const toast = useToast();
   const askForValue = usePrompt();
+  const confirmDialog = useConfirm();
 
   const [section, setSection] = useState('shop_catalog'); // 'shop_catalog' | 'customer'
   const [statusFilter, setStatusFilter] = useState('Pending'); // 'Pending' | 'Approved' | 'Rejected' | 'All'
@@ -72,6 +71,8 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES, prod
       brand: req.brand || '',
       category: req.category || '',
       subCategory: req.subCategory || '',
+      extraCategories: Array.isArray(req.extraCategories) ? req.extraCategories : [],
+      extraSubCategories: Array.isArray(req.extraSubCategories) ? req.extraSubCategories : [],
       mrp: String(req.mrp ?? ''),
       qnty: req.qnty || '',
       barcode: req.barcode || '',
@@ -132,11 +133,24 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES, prod
         emoji: req.emoji,
         image: req.image,
       };
-      const res = await adminFetch(`/admin/catalog-requests/${req._id}/approve`, {
+      let res = await adminFetch(`/admin/catalog-requests/${req._id}/approve`, {
         method: 'POST',
         body: JSON.stringify(payload),
       });
-      const data = await res.json().catch(() => ({}));
+      let data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data.existingProduct) {
+        const ok = await confirmDialog({
+          title: 'Barcode Already Linked',
+          message: `Barcode "${payload.barcode}" currently belongs to "${data.existingProduct.name}"${data.existingProduct.qnty ? ` (${data.existingProduct.qnty})` : ''}.\n\nReplace/move this barcode onto "${payload.name}" instead?`,
+          confirmText: 'Replace Barcode',
+        });
+        if (!ok) return;
+        res = await adminFetch(`/admin/catalog-requests/${req._id}/approve`, {
+          method: 'POST',
+          body: JSON.stringify({ ...payload, replaceExistingBarcode: true }),
+        });
+        data = await res.json().catch(() => ({}));
+      }
       if (!res.ok) {
         toast(data.error || 'Failed to approve request', 'error');
       } else {
@@ -472,6 +486,17 @@ export default function AdminRequestsTab({ CATEGORIES = DEFAULT_CATEGORIES, prod
                           <input type="text" placeholder="Emoji" value={editForm.emoji} onChange={e => setEditForm({ ...editForm, emoji: e.target.value })} style={inputStyle} />
                           <input type="text" placeholder="Search Tags (comma separated)" value={editForm.searchTags} onChange={e => setEditForm({ ...editForm, searchTags: e.target.value })} style={inputStyle} />
                         </div>
+                        <ExtraCategoryTags
+                          primaryCategory={editForm.category}
+                          primarySubCategory={editForm.subCategory}
+                          extraCategories={editForm.extraCategories || []}
+                          extraSubCategories={editForm.extraSubCategories || []}
+                          onChangeExtraCategories={(next) => setEditForm({ ...editForm, extraCategories: next })}
+                          onChangeExtraSubCategories={(next) => setEditForm({ ...editForm, extraSubCategories: next })}
+                          categories={CATEGORIES}
+                          products={products}
+                          disabled={isBusy}
+                        />
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '10px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
                           {editForm.image ? (
                             <div style={{ position: 'relative', width: '48px', height: '48px', borderRadius: '8px', border: '1px solid #cbd5e1', backgroundColor: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, overflow: 'hidden' }}>

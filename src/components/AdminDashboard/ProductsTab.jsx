@@ -1,13 +1,25 @@
-import React, { useState, useMemo } from 'react';
-import { useToast } from '../../ui/DialogProvider.jsx';
+import React, { useState, useMemo, useEffect } from 'react';
+import { useToast, useConfirm } from '../../ui/DialogProvider.jsx';
 import { cdnImage, handleImageError } from '../../utils/cloudinaryUrl.js';
 import { adminFetch } from '../../utils/api.js';
 import { uploadAdminProductImage } from '../../utils/adminProductHelpers.js';
 import SubCategorySelect from '../ui/SubCategorySelect.jsx';
 import BrandSelect from '../ui/BrandSelect.jsx';
+import ExtraCategoryTags from '../ui/ExtraCategoryTags.jsx';
+import CameraBarcodeModal from '../ShopDashboard/CameraBarcodeModal.jsx';
 
 export default function ProductsTab({ products, form, setForm, handleProductSubmit, isSavingProduct = false, CATEGORIES, editingProductId, startEditingProduct, cancelEdit, onProductsChanged }) {
   const toast = useToast();
+  const confirmDialog = useConfirm();
+
+  // 🔫 ADMIN BARCODE SCANNER STATES
+  const [adminBarcodeInput, setAdminBarcodeInput] = useState('');
+  const [isAdminCameraOpen, setIsAdminCameraOpen] = useState(false);
+  const [isLookingUpBarcode, setIsLookingUpBarcode] = useState(false);
+  const [adminScanResult, setAdminScanResult] = useState(null); // { found, barcode, product }
+  const [isReassignMode, setIsReassignMode] = useState(false);
+  const [reassignSearch, setReassignSearch] = useState('');
+  const [isBarcodeActionBusy, setIsBarcodeActionBusy] = useState(false);
 
   // 🌟 BULK UPLOAD STATES
   const [file, setFile] = useState(null);
@@ -188,6 +200,149 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
     }
   };
 
+  const handleAdminBarcodeLookup = async (rawCode) => {
+    const code = String(rawCode || adminBarcodeInput || '').trim();
+    if (!code || code.length < 3) {
+      toast('Enter or scan a valid barcode (at least 3 chars).', 'warn');
+      return;
+    }
+    setAdminBarcodeInput(code);
+    setIsLookingUpBarcode(true);
+    setIsReassignMode(false);
+    setReassignSearch('');
+    try {
+      const res = await adminFetch(`/admin/barcode-lookup?code=${encodeURIComponent(code)}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Barcode lookup failed', 'error');
+        return;
+      }
+      setAdminScanResult({
+        found: Boolean(data.found && data.product),
+        barcode: code,
+        product: data.product || null,
+      });
+    } catch {
+      toast('Network error while checking barcode', 'error');
+    } finally {
+      setIsLookingUpBarcode(false);
+    }
+  };
+
+  useEffect(() => {
+    let buffer = '';
+    let lastKeyTime = 0;
+    const onKeyDown = (e) => {
+      const tag = (e.target?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const now = Date.now();
+      if (now - lastKeyTime > 80) buffer = '';
+      lastKeyTime = now;
+      if (e.key === 'Enter') {
+        if (buffer.length >= 4) {
+          e.preventDefault();
+          const code = buffer;
+          buffer = '';
+          handleAdminBarcodeLookup(code);
+        }
+        return;
+      }
+      if (e.key && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        buffer += e.key;
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
+  const reassignCandidates = useMemo(() => {
+    const q = reassignSearch.trim().toLowerCase();
+    if (q.length < 2) return [];
+    const tokens = q.split(/\s+/).filter(Boolean);
+    const out = [];
+    for (const p of products || []) {
+      if (!p) continue;
+      if (adminScanResult?.product && String(p._id) === String(adminScanResult.product._id)) continue;
+      const hay = `${p.name || ''} ${p.brand || ''} ${p.qnty || ''} ${p.category || ''} ${p.barcode || ''}`.toLowerCase();
+      if (tokens.every((t) => hay.includes(t))) {
+        out.push(p);
+        if (out.length >= 15) break;
+      }
+    }
+    return out;
+  }, [products, reassignSearch, adminScanResult]);
+
+  const handleAdminUnlinkBarcode = async () => {
+    if (!adminScanResult?.product?._id || isBarcodeActionBusy) return;
+    const ok = await confirmDialog({
+      title: 'Unlink Wrong Barcode',
+      message: `Remove barcode "${adminScanResult.barcode}" from "${adminScanResult.product.name}"?`,
+      confirmText: 'Unlink Barcode',
+    });
+    if (!ok) return;
+    setIsBarcodeActionBusy(true);
+    try {
+      const res = await adminFetch('/admin/barcode-reassign', {
+        method: 'POST',
+        body: JSON.stringify({
+          barcode: adminScanResult.barcode,
+          sourceProductId: adminScanResult.product._id,
+          unlinkOnly: true,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Failed to unlink barcode', 'error');
+      } else {
+        toast(`🔓 Unlinked barcode "${adminScanResult.barcode}"!`);
+        setAdminScanResult({ found: false, barcode: adminScanResult.barcode, product: null });
+        if (onProductsChanged) await onProductsChanged();
+      }
+    } catch {
+      toast('Network error while unlinking barcode', 'error');
+    } finally {
+      setIsBarcodeActionBusy(false);
+    }
+  };
+
+  const handleAdminReassignToProduct = async (targetProd) => {
+    if (!targetProd?._id || !adminScanResult?.barcode || isBarcodeActionBusy) return;
+    const currentOwner = adminScanResult.product;
+    const ok = await confirmDialog({
+      title: currentOwner ? 'Replace / Move Barcode' : 'Assign Barcode',
+      message: currentOwner
+        ? `Move barcode "${adminScanResult.barcode}" from "${currentOwner.name}" → "${targetProd.name}" (${targetProd.qnty || '-'})?`
+        : `Assign barcode "${adminScanResult.barcode}" to "${targetProd.name}" (${targetProd.qnty || '-'})?`,
+      confirmText: currentOwner ? 'Move Barcode Here' : 'Assign Barcode',
+    });
+    if (!ok) return;
+    setIsBarcodeActionBusy(true);
+    try {
+      const res = await adminFetch('/admin/barcode-reassign', {
+        method: 'POST',
+        body: JSON.stringify({
+          barcode: adminScanResult.barcode,
+          targetProductId: targetProd._id,
+          sourceProductId: currentOwner?._id || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Failed to assign barcode', 'error');
+      } else {
+        toast(`✅ Barcode "${adminScanResult.barcode}" assigned to "${targetProd.name}"!`);
+        setAdminScanResult({ found: true, barcode: adminScanResult.barcode, product: data.product || targetProd });
+        setIsReassignMode(false);
+        setReassignSearch('');
+        if (onProductsChanged) await onProductsChanged();
+      }
+    } catch {
+      toast('Network error while assigning barcode', 'error');
+    } finally {
+      setIsBarcodeActionBusy(false);
+    }
+  };
+
   // 🚀 THE BULK UPLOAD HANDLER
   const handleBulkUpload = async () => {
     if (uploading) return;
@@ -224,6 +379,221 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
 
   return (
     <div>
+      {/* 🔫 ADMIN BARCODE SCANNER & REASSIGN BAR */}
+      <div style={{ backgroundColor: '#f0fdfa', padding: '16px 20px', borderRadius: '12px', border: '1.5px solid #99f6e4', marginBottom: '20px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+          <div>
+            <h4 style={{ margin: 0, color: '#0f766e', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              🔫 Admin Barcode Scanner &amp; Fixer
+            </h4>
+            <div style={{ fontSize: '0.8rem', color: '#475569', marginTop: '2px' }}>
+              Scan with USB/Bluetooth gun, camera, or type a barcode to inspect, edit, unlink, or move a wrong barcode.
+            </div>
+          </div>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAdminBarcodeLookup(adminBarcodeInput);
+            }}
+            style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}
+          >
+            <input
+              type="text"
+              placeholder="Scan or enter barcode..."
+              value={adminBarcodeInput}
+              onChange={(e) => setAdminBarcodeInput(e.target.value)}
+              style={{ ...inputStyle, width: '210px', backgroundColor: '#fff' }}
+            />
+            <button
+              type="submit"
+              disabled={isLookingUpBarcode}
+              style={{ padding: '10px 14px', backgroundColor: '#0f766e', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
+            >
+              {isLookingUpBarcode ? '⏳...' : '🔍 Lookup'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsAdminCameraOpen(true)}
+              style={{ padding: '10px 14px', backgroundColor: '#0f172a', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
+            >
+              📷 Camera
+            </button>
+            {(adminBarcodeInput || adminScanResult) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setAdminBarcodeInput('');
+                  setAdminScanResult(null);
+                  setIsReassignMode(false);
+                  setReassignSearch('');
+                }}
+                style={{ padding: '10px 12px', backgroundColor: '#e2e8f0', color: '#334155', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
+              >
+                ✕
+              </button>
+            )}
+          </form>
+        </div>
+
+        {adminScanResult && (
+          <div style={{ marginTop: '14px', padding: '14px', backgroundColor: '#fff', borderRadius: '10px', border: adminScanResult.found ? '1.5px solid #3b82f6' : '1.5px solid #f59e0b' }}>
+            {adminScanResult.found && adminScanResult.product ? (
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                    <div style={{ width: '48px', height: '48px', borderRadius: '8px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                      {adminScanResult.product.image ? (
+                        <img src={cdnImage(adminScanResult.product.image, 120)} onError={handleImageError} alt="" style={{ maxWidth: '42px', maxHeight: '42px', objectFit: 'contain' }} />
+                      ) : (
+                        adminScanResult.product.emoji || '📦'
+                      )}
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#2563eb' }}>
+                        LINKED BARCODE: {adminScanResult.barcode}
+                      </div>
+                      <div style={{ fontWeight: 900, color: '#0f172a' }}>{adminScanResult.product.name}</div>
+                      <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                        {adminScanResult.product.brand || 'No Brand'} • {adminScanResult.product.qnty || '-'} • MRP ₹{adminScanResult.product.mrp} • {adminScanResult.product.category}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => startEditingProduct(adminScanResult.product)}
+                      style={{ padding: '8px 12px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer' }}
+                    >
+                      ✏️ Edit Product
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBarcodeActionBusy}
+                      onClick={() => setIsReassignMode((v) => !v)}
+                      style={{ padding: '8px 12px', backgroundColor: '#fef3c7', color: '#92400e', border: '1px solid #fde68a', borderRadius: '8px', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer' }}
+                    >
+                      🔄 {isReassignMode ? 'Cancel Move' : 'Wrong Product? Move Barcode'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBarcodeActionBusy}
+                      onClick={handleAdminUnlinkBarcode}
+                      style={{ padding: '8px 12px', backgroundColor: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: '8px', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer' }}
+                    >
+                      🔓 Unlink
+                    </button>
+                  </div>
+                </div>
+
+                {isReassignMode && (
+                  <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px dashed #cbd5e1' }}>
+                    <div style={{ fontSize: '0.82rem', fontWeight: 800, color: '#92400e', marginBottom: '8px' }}>
+                      Search the CORRECT Master Catalog product to move barcode "{adminScanResult.barcode}" onto:
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Type product name, brand, or size (min 2 chars)..."
+                      value={reassignSearch}
+                      onChange={(e) => setReassignSearch(e.target.value)}
+                      style={{ ...inputStyle, maxWidth: '420px', marginBottom: '8px' }}
+                    />
+                    {reassignCandidates.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
+                        {reassignCandidates.map((cand) => (
+                          <div key={cand._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
+                            <div>
+                              <div style={{ fontWeight: 800, fontSize: '0.85rem', color: '#0f172a' }}>{cand.name}</div>
+                              <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                                {cand.brand || '-'} • {cand.qnty || '-'} • MRP ₹{cand.mrp} {cand.barcode ? `• Current barcode: ${cand.barcode}` : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isBarcodeActionBusy}
+                              onClick={() => handleAdminReassignToProduct(cand)}
+                              style={{ padding: '6px 12px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                            >
+                              Move Barcode Here
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+                  <div>
+                    <div style={{ fontWeight: 900, color: '#92400e', fontSize: '0.92rem' }}>
+                      Barcode "{adminScanResult.barcode}" is not assigned to any product yet.
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: '#64748b' }}>
+                      Add it as a new product below, or link it to an existing Master Catalog product.
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForm((prev) => ({ ...prev, barcode: adminScanResult.barcode }));
+                        toast(`Barcode "${adminScanResult.barcode}" filled in form below`);
+                      }}
+                      style={{ padding: '8px 12px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer' }}
+                    >
+                      ➕ Fill in New Product Form
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIsReassignMode((v) => !v)}
+                      style={{ padding: '8px 12px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer' }}
+                    >
+                      🔗 {isReassignMode ? 'Hide Search' : 'Link to Existing Product'}
+                    </button>
+                  </div>
+                </div>
+
+                {isReassignMode && (
+                  <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px dashed #cbd5e1' }}>
+                    <input
+                      type="text"
+                      placeholder="Search existing product by name, brand, or size (min 2 chars)..."
+                      value={reassignSearch}
+                      onChange={(e) => setReassignSearch(e.target.value)}
+                      style={{ ...inputStyle, maxWidth: '420px', marginBottom: '8px' }}
+                    />
+                    {reassignCandidates.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '220px', overflowY: 'auto' }}>
+                        {reassignCandidates.map((cand) => (
+                          <div key={cand._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', padding: '8px 10px', borderRadius: '8px', border: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
+                            <div>
+                              <div style={{ fontWeight: 800, fontSize: '0.85rem', color: '#0f172a' }}>{cand.name}</div>
+                              <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                                {cand.brand || '-'} • {cand.qnty || '-'} • MRP ₹{cand.mrp} {cand.barcode ? `• Current barcode: ${cand.barcode}` : ''}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isBarcodeActionBusy}
+                              onClick={() => handleAdminReassignToProduct(cand)}
+                              style={{ padding: '6px 12px', backgroundColor: '#16a34a', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer', whiteSpace: 'nowrap' }}
+                            >
+                              Link Here
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* 📦 THE NEW BULK UPLOAD SECTION */}
       {!editingProductId && (
         <div style={{ backgroundColor: '#f8fafc', padding: '20px', borderRadius: '12px', border: '2px dashed #cbd5e1', marginBottom: '30px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '15px' }}>
@@ -306,6 +676,19 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
           <input required type="text" placeholder="Unit/Quantity (e.g., 70g)" value={form.qnty || ""} onChange={e => setForm({ ...form, qnty: e.target.value })} style={inputStyle} />
           <input type="text" placeholder="Emoji Fallback (e.g., 🍜)" value={form.emoji || ""} onChange={e => setForm({ ...form, emoji: e.target.value })} style={inputStyle} />
           <input type="text" placeholder="Search Tags (comma separated)" value={form.searchTags || ""} onChange={e => setForm({ ...form, searchTags: e.target.value })} style={inputStyle} />
+        </div>
+        <div style={{ marginBottom: '20px' }}>
+          <ExtraCategoryTags
+            primaryCategory={form.category || ""}
+            primarySubCategory={form.subCategory || ""}
+            extraCategories={form.extraCategories || []}
+            extraSubCategories={form.extraSubCategories || []}
+            onChangeExtraCategories={(next) => setForm({ ...form, extraCategories: next })}
+            onChangeExtraSubCategories={(next) => setForm({ ...form, extraSubCategories: next })}
+            categories={CATEGORIES}
+            products={products}
+            disabled={isSavingProduct}
+          />
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '12px', backgroundColor: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
           {form.image ? (
@@ -806,6 +1189,15 @@ export default function ProductsTab({ products, form, setForm, handleProductSubm
           </div>
         </div>
       )}
+
+      <CameraBarcodeModal
+        open={isAdminCameraOpen}
+        onClose={() => setIsAdminCameraOpen(false)}
+        onDetected={(code) => {
+          setIsAdminCameraOpen(false);
+          handleAdminBarcodeLookup(code);
+        }}
+      />
     </div>
   );
 }

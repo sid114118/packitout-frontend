@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
-import { useToast } from './ui/DialogProvider.jsx';
+import { useToast, useConfirm } from './ui/DialogProvider.jsx';
 import { adminFetch, clearAdminToken } from './utils/api.js';
+import { CANONICAL_CATEGORIES } from './utils/adminProductHelpers.js';
 import ProductsTab from './components/AdminDashboard/ProductsTab';
+import CatalogCleanupTab from './components/AdminDashboard/CatalogCleanupTab.jsx';
 import ShopsTab from './components/AdminDashboard/ShopsTab';
 import ShopPermissionsTab from './components/AdminDashboard/ShopPermissionsTab';
 import UsersTab from './components/AdminDashboard/UsersTab';
@@ -19,6 +21,7 @@ import ZeepzyWordmark from './ui/ZeepzyWordmark.jsx';
 
 export default function AdminDashboard({ onExit }) {
   const toast = useToast();
+  const confirmDialog = useConfirm();
   const [activeTab, setActiveTab] = useState("shops");
   
   const [products, setProducts] = useState([]);
@@ -29,7 +32,7 @@ export default function AdminDashboard({ onExit }) {
   const [loading, setLoading] = useState(true);
 
   const initialProductForm = { 
-    name: "", brand: "", category: "", subCategory: "", barcode: "", mrp: "", qnty: "", emoji: "", image: "", searchTags: "", 
+    name: "", brand: "", category: "", subCategory: "", extraCategories: [], extraSubCategories: [], barcode: "", mrp: "", qnty: "", emoji: "", image: "", searchTags: "", 
     description: "", manufacturer: "", energy: "", protein: "", carbs: "", sugar: "", fat: "",
     itemGroupId: "", relatedProducts: [], substitutes: [] 
   };
@@ -41,7 +44,7 @@ export default function AdminDashboard({ onExit }) {
   const initialShopForm = { 
     name: "", phone: "", password: "", pincode: "",
     ownerName: "", fullAddress: "", operatingHours: "", shopImage: "",
-    fssai: "", gst: "", panNumber: "", inventoryMode: "manual", canAddMasterProducts: false, canUseBarcodeScanner: false, canUseCounterPos: false,
+    fssai: "", gst: "", panNumber: "", inventoryMode: "manual", canAddMasterProducts: false, canUseBarcodeScanner: false, canReassignBarcode: false, canUseCounterPos: false,
     canUseCombos: true, canRequestCatalogItems: true, canEditMrp: true,
     coinsRedeemEnabled: true, coinsEarnEnabled: true,
     deliveryEnabledByAdmin: false, deliveryActive: false, deliveryMinOrder: 0, deliveryFee: 0, deliveryMaxDistanceKm: 3, deliveryEstimatedMins: 30
@@ -52,7 +55,7 @@ export default function AdminDashboard({ onExit }) {
   const [userForm, setUserForm] = useState({ name: "", phone: "", password: "", pincode: "" });
 
   const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
-  const CATEGORIES = ["Breakfast Cereals","Dairy,Bread & Eggs", "Fruits & Veg", "Atta & Rice","Dal & Pulses","Oil,Ghee & Salt","Sauces & Spreads","Chips & Namkeen", "Drinks & Juices", "Sweets & Chocolates", "Ice Creams","Tea & Coffee", "Instant Food","Bakery & Biscuits","Healthy & Diet Snacks","Spices & Condiments", "Dry Fruits & Cereals","Bath & Body","Beauty & Grooming","Health & Pharma","Cleaners & Repellents","Baby Care","Pet Care","Pooja Needs","Home & Office"];
+  const CATEGORIES = CANONICAL_CATEGORIES;
 
   useEffect(() => {
     let cancelled = false;
@@ -92,7 +95,7 @@ export default function AdminDashboard({ onExit }) {
     setLoading(true);
     try {
       let result = null;
-      if (activeTab === "products") {
+      if (activeTab === "products" || activeTab === "cleanup") {
         result = await safeArray(await fetch(`${BASE_URL}/master-products`));
         if (!cancelled) setProducts(result);
       } else if (activeTab === "requests" && products.length === 0) {
@@ -139,27 +142,37 @@ export default function AdminDashboard({ onExit }) {
           ? form.searchTags.split(',').map(s => s.trim()).filter(Boolean)
           : (Array.isArray(form.searchTags) ? form.searchTags : []),
       };
-      if (editingProductId) {
-        const res = await adminFetch(`/master-products/${editingProductId}`, {
-          method: "PATCH",
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          return toast(errData.error || "Failed to update product", 'error');
+      const endpoint = editingProductId ? `/master-products/${editingProductId}` : `/master-products`;
+      const method = editingProductId ? "PATCH" : "POST";
+
+      let res = await adminFetch(endpoint, {
+        method,
+        body: JSON.stringify(payload),
+      });
+
+      if (res.status === 409) {
+        const conflictData = await res.json().catch(() => ({}));
+        if (conflictData.existingProduct) {
+          const ok = await confirmDialog({
+            title: 'Barcode Already Linked',
+            message: `Barcode "${payload.barcode}" is currently assigned to "${conflictData.existingProduct.name}"${conflictData.existingProduct.qnty ? ` (${conflictData.existingProduct.qnty})` : ''}.\n\nReplace/move this barcode to "${payload.name}" instead?`,
+            confirmText: 'Replace Barcode',
+          });
+          if (!ok) return;
+          res = await adminFetch(endpoint, {
+            method,
+            body: JSON.stringify({ ...payload, replaceExistingBarcode: true }),
+          });
+        } else {
+          return toast(conflictData.error || "Barcode conflict", 'error');
         }
-        toast("Product updated!");
-      } else {
-        const res = await adminFetch(`/master-products`, {
-          method: "POST",
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => ({}));
-          return toast(errData.error || "Failed to create product", 'error');
-        }
-        toast("New product added to master catalog!");
       }
+
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        return toast(errData.error || (editingProductId ? "Failed to update product" : "Failed to create product"), 'error');
+      }
+      toast(editingProductId ? "Product updated!" : "New product added to master catalog!");
 
       setForm(initialProductForm);
       setEditingProductId(null);
@@ -178,6 +191,8 @@ export default function AdminDashboard({ onExit }) {
       brand: product.brand || "",
       category: product.category || "",
       subCategory: product.subCategory || "",
+      extraCategories: Array.isArray(product.extraCategories) ? product.extraCategories : [],
+      extraSubCategories: Array.isArray(product.extraSubCategories) ? product.extraSubCategories : [],
       barcode: product.barcode || "",
       mrp: product.mrp || "",
       qnty: product.qnty || "",
@@ -243,7 +258,7 @@ export default function AdminDashboard({ onExit }) {
       name: shop.name || "", phone: shop.phone || "", password: shop.password || "", pincode: shop.pincode || "",
       ownerName: shop.ownerName || "", fullAddress: shop.fullAddress || "", operatingHours: shop.operatingHours || "", 
       shopImage: shop.shopImage || "", fssai: shop.fssai || "", gst: shop.gst || "", panNumber: shop.panNumber || "", 
-      inventoryMode: shop.inventoryMode || "manual", canAddMasterProducts: shop.canAddMasterProducts || false, canUseBarcodeScanner: shop.canUseBarcodeScanner || false, canUseCounterPos: shop.canUseCounterPos || false,
+      inventoryMode: shop.inventoryMode || "manual", canAddMasterProducts: shop.canAddMasterProducts || false, canUseBarcodeScanner: shop.canUseBarcodeScanner || false, canReassignBarcode: shop.canReassignBarcode || false, canUseCounterPos: shop.canUseCounterPos || false,
       canUseCombos: shop.canUseCombos !== false, canRequestCatalogItems: shop.canRequestCatalogItems !== false, canEditMrp: shop.canEditMrp !== false,
       coinsRedeemEnabled: shop.coinsRedeemEnabled !== false, coinsEarnEnabled: shop.coinsEarnEnabled !== false,
       deliveryEnabledByAdmin: shop.deliveryEnabledByAdmin || false, deliveryActive: shop.deliveryActive || false,
@@ -269,6 +284,7 @@ export default function AdminDashboard({ onExit }) {
       {/* 🌟 FULL-WIDTH TAB NAVIGATION BAR — Fits all 12 tabs with smooth horizontal scroll */}
       <div style={{ backgroundColor: '#1e293b', borderBottom: '1px solid #334155', position: 'sticky', top: '50px', zIndex: 15, padding: '10px 20px', display: 'flex', gap: '8px', overflowX: 'auto', whiteSpace: 'nowrap' }}>
         <button onClick={() => setActiveTab("products")} style={tabButtonStyle(activeTab === "products")}>📦 Catalog</button>
+        <button onClick={() => setActiveTab("cleanup")} style={tabButtonStyle(activeTab === "cleanup")}>🧹 Cleanup</button>
         <button onClick={() => setActiveTab("shops")} style={tabButtonStyle(activeTab === "shops")}>🏪 Shops</button>
         <button onClick={() => setActiveTab("permissions")} style={tabButtonStyle(activeTab === "permissions")}>🔐 Permissions</button>
         <button onClick={() => setActiveTab("users")} style={tabButtonStyle(activeTab === "users")}>👤 Users</button>
@@ -289,6 +305,18 @@ export default function AdminDashboard({ onExit }) {
           <>
             {/* 🔀 ROUTING: This tells React which component to show based on the active tab */}
             {activeTab === "products" && <ProductsTab products={products} form={form} setForm={setForm} handleProductSubmit={handleProductSubmit} isSavingProduct={isSavingProduct} CATEGORIES={CATEGORIES} editingProductId={editingProductId} startEditingProduct={startEditingProduct} cancelEdit={cancelEditProduct} onProductsChanged={fetchData} />}
+
+            {activeTab === "cleanup" && (
+              <CatalogCleanupTab
+                products={products}
+                CATEGORIES={CATEGORIES}
+                onCatalogChanged={fetchData}
+                onEditProduct={(prod) => {
+                  startEditingProduct(prod);
+                  setActiveTab("products");
+                }}
+              />
+            )}
 
             {activeTab === "shops" && <ShopsTab shops={shops} shopForm={shopForm} setShopForm={setShopForm} handleShopSubmit={handleShopSubmit} isSavingShop={isSavingShop} editingShopId={editingShopId} startEditingShop={startEditingShop} cancelEditShop={cancelEditShop} onShopsChanged={fetchData} />}
 

@@ -144,11 +144,12 @@ export default function ProductModal({ product, isOpen, onClose, onAddToCart, on
   // 🌐 EXPLORE MORE — same category first, then everything else.
   const exploreItems = useMemo(() => {
     if (!Array.isArray(allItems) || !selectedVariant) return [];
-    const cat = selectedVariant.category;
-    const sameCat = allItems.filter(i => i && i._id !== selectedVariant._id && i.inStock !== false && i.category === cat);
-    const others = allItems.filter(i => i && i._id !== selectedVariant._id && i.inStock !== false && i.category !== cat);
+    const catSet = new Set([selectedVariant.category, ...(selectedVariant.extraCategories || [])].filter(Boolean));
+    const sharesCat = (i) => catSet.has(i.category) || (Array.isArray(i.extraCategories) && i.extraCategories.some(c => catSet.has(c)));
+    const sameCat = allItems.filter(i => i && i._id !== selectedVariant._id && i.inStock !== false && sharesCat(i));
+    const others = allItems.filter(i => i && i._id !== selectedVariant._id && i.inStock !== false && !sharesCat(i));
     return [...sameCat, ...others];
-  }, [allItems, selectedVariant?._id, selectedVariant?.category]);
+  }, [allItems, selectedVariant?._id, selectedVariant?.category, selectedVariant?.extraCategories]);
 
   // Reset explore count + sticky bar visibility whenever the product changes.
   useEffect(() => { setExploreCount(12); setShowStickyAdd(false); }, [selectedVariant?._id]);

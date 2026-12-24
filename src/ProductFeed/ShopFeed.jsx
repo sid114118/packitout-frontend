@@ -10,6 +10,7 @@ import { useToast, useConfirm } from '../ui/DialogProvider.jsx';
 import HomeFooter from '../components/HomeFooter.jsx';
 import { useRankingConfig } from '../ui/RankingProvider.jsx';
 import { applyBrandPriority } from '../utils/rankingSort.js';
+import { productMatchesCategory, getProductAllCategories } from '../utils/adminProductHelpers.js';
 import { userFetch } from '../utils/api.js';
 import { useBaskets } from '../utils/useBaskets.js';
 import { cdnImage } from '../utils/cloudinaryUrl.js';
@@ -146,10 +147,10 @@ export default function ShopFeed({
   let listTitle = "";
 
   if (viewAll) { displayItems = viewAll.items; listTitle = viewAll.title; }
-  else if (selectedCategory) { displayItems = items.filter(i => (i.category || "").toLowerCase().includes(selectedCategory.toLowerCase())); listTitle = selectedCategory; }
+  else if (selectedCategory) { displayItems = items.filter(i => productMatchesCategory(i, selectedCategory)); listTitle = selectedCategory; }
   else if (selectedBrand) { displayItems = items.filter(i => i.brand === selectedBrand); listTitle = `Explore ${selectedBrand}`; }
   else if (selectedCampaign) {
-    displayItems = items.filter(i => i.inStock && selectedCampaign.keywords.some(kw => (i.name || "").toLowerCase().includes(kw.toLowerCase()) || (i.category || "").toLowerCase().includes(kw.toLowerCase())));
+    displayItems = items.filter(i => i.inStock && selectedCampaign.keywords.some(kw => (i.name || "").toLowerCase().includes(kw.toLowerCase()) || getProductAllCategories(i).some(c => c.toLowerCase().includes(kw.toLowerCase()))));
     listTitle = selectedCampaign.title;
   }
 

@@ -4,6 +4,7 @@ import { ModernProductCard } from './FeedComponents.jsx';
 import { cdnImage } from '../utils/cloudinaryUrl.js';
 import { useRankingConfig } from '../ui/RankingProvider.jsx';
 import { applyBrandPriority } from '../utils/rankingSort.js';
+import { getProductAllCategories, getProductAllSubCategories } from '../utils/adminProductHelpers.js';
 
 export default function ProductListView({
   title,
@@ -88,13 +89,12 @@ export default function ProductListView({
 
     const subs = new Set();
     sourceItems.forEach(item => {
-      if (isValid(item.subCategory)) {
-        const subStr = String(item.subCategory).trim();
-        const catStr = String(item.category || "").trim();
-        if (subStr.toLowerCase() !== catStr.toLowerCase()) {
+      const catSet = new Set(getProductAllCategories(item).map(c => c.toLowerCase()));
+      getProductAllSubCategories(item).forEach(subStr => {
+        if (isValid(subStr) && !catSet.has(subStr.toLowerCase())) {
           subs.add(subStr);
         }
-      }
+      });
     });
     if (subs.size > 1) {
       return { subcategories: ["All", ...Array.from(subs)], groupingKey: "subCategory" };
@@ -115,10 +115,12 @@ export default function ProductListView({
     const buckets = new Map();
     buckets.set("All", sourceItems);
     sourceItems.forEach(item => {
-      const key = String(item[groupingKey] || "").trim();
-      if (!key) return;
-      if (!buckets.has(key)) buckets.set(key, []);
-      buckets.get(key).push(item);
+      const keys = groupingKey === "subCategory" ? getProductAllSubCategories(item) : [String(item[groupingKey] || "").trim()];
+      keys.forEach(key => {
+        if (!key) return;
+        if (!buckets.has(key)) buckets.set(key, []);
+        buckets.get(key).push(item);
+      });
     });
 
     subcategories.forEach(sub => {
@@ -148,6 +150,9 @@ export default function ProductListView({
   // 🎯 FILTER LOGIC
   const filteredItems = useMemo(() => {
     if (selectedSub === "All") return sourceItems;
+    if (groupingKey === "subCategory") {
+      return sourceItems.filter(item => getProductAllSubCategories(item).includes(selectedSub));
+    }
     return sourceItems.filter(item => String(item[groupingKey] || "").trim() === selectedSub);
   }, [sourceItems, selectedSub, groupingKey]);
 

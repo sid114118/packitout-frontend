@@ -10,6 +10,7 @@ import Categories from '../Categories.jsx';
 import HomeFooter from '../components/HomeFooter.jsx';
 import { useRankingConfig } from '../ui/RankingProvider.jsx';
 import { applyBrandPriority } from '../utils/rankingSort.js';
+import { productMatchesCategory } from '../utils/adminProductHelpers.js';
 
 export default function GuestFeed({ 
   user, onAddToCart, onRemoveFromCart, onViewCart, cart = [], 
@@ -237,11 +238,7 @@ export default function GuestFeed({
   if (viewAll) {
     displayItems = viewAll.items;
   } else if (selectedCategory) {
-    displayItems = items.filter(item => {
-      const dbCat = (item.category || "").toLowerCase();
-      const searchCat = selectedCategory.toLowerCase();
-      return dbCat.includes(searchCat) || searchCat.includes(dbCat);
-    });
+    displayItems = items.filter(item => productMatchesCategory(item, selectedCategory));
   }
 
   return (

@@ -370,7 +370,10 @@ export default function SearchPage({
   const availableBrands = useMemo(() => {
     let source = displayItems;
     if (selectedSubCategory) {
-      source = source.filter(i => (i.subCategory || i.category || '').trim() === selectedSubCategory);
+      source = source.filter(i => {
+        const subs = [i.subCategory, ...(Array.isArray(i.extraSubCategories) ? i.extraSubCategories : []), i.category].filter(Boolean).map(s => String(s).trim());
+        return subs.includes(selectedSubCategory);
+      });
     }
     const brandMap = new Map();
     for (const item of source) {
@@ -390,7 +393,10 @@ export default function SearchPage({
 
     // Filter by SubCategory
     if (selectedSubCategory) {
-      list = list.filter(i => (i.subCategory || i.category || '').trim() === selectedSubCategory);
+      list = list.filter(i => {
+        const subs = [i.subCategory, ...(Array.isArray(i.extraSubCategories) ? i.extraSubCategories : []), i.category].filter(Boolean).map(s => String(s).trim());
+        return subs.includes(selectedSubCategory);
+      });
     }
 
     // Filter by Brand

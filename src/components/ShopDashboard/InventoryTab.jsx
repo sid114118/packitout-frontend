@@ -12,17 +12,11 @@ import {
 import CameraBarcodeModal from './CameraBarcodeModal.jsx';
 import SubCategorySelect from '../ui/SubCategorySelect.jsx';
 import BrandSelect from '../ui/BrandSelect.jsx';
+import { CANONICAL_CATEGORIES } from '../../utils/adminProductHelpers.js';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
 
-const REQUEST_CATEGORIES = [
-  "Breakfast Cereals", "Dairy,Bread & Eggs", "Fruits & Veg", "Atta & Rice", "Dal & Pulses",
-  "Oil,Ghee & Salt", "Sauces & Spreads", "Chips & Namkeen", "Drinks & Juices",
-  "Sweets & Chocolates", "Ice Creams", "Tea & Coffee", "Instant Food", "Bakery & Biscuits",
-  "Healthy & Diet Snacks", "Spices & Condiments", "Dry Fruits & Cereals", "Bath & Body",
-  "Beauty & Grooming", "Health & Pharma", "Cleaners & Repellents", "Baby Care",
-  "Pet Care", "Pooja Needs", "Home & Office"
-];
+const REQUEST_CATEGORIES = CANONICAL_CATEGORIES;
 
 export default function InventoryTab({
   shopData,
@@ -64,12 +58,13 @@ export default function InventoryTab({
 
   const canEditMrp = shopData?.canEditMrp !== false;
   const canRequestCatalog = shopData?.canRequestCatalogItems !== false;
+  const canReassignBarcode = shopData?.canReassignBarcode === true;
 
   // 🚀 STATE FOR BULK IMPORT
   const [isImporting, setIsImporting] = useState(false);
 
   // 📝 STATE FOR CUSTOM PRODUCT
-  const CATEGORIES = ["Dairy, Bread & Eggs", "Fruits & Veg", "Atta, Rice & Dal", "Chips & Namkeen", "Drinks & Juices", "Sweets & Chocolates", "Ice Creams", "Instant Food", "Bath & Body", "Health & Pharma"];
+  const CATEGORIES = CANONICAL_CATEGORIES;
   const initialProductForm = { name: "", brand: "", category: "", mrp: "", qnty: "", emoji: "", image: "", barcode: "" };
   const [newProductForm, setNewProductForm] = useState(initialProductForm);
   const [isCreatingProduct, setIsCreatingProduct] = useState(false);
@@ -563,6 +558,7 @@ export default function InventoryTab({
   const [isSearchingLinkCandidates, setIsSearchingLinkCandidates] = useState(false);
   const [selectedLinkProduct, setSelectedLinkProduct] = useState(null);
   const [isLinkingBarcode, setIsLinkingBarcode] = useState(false);
+  const [isReassigningBarcode, setIsReassigningBarcode] = useState(false);
 
   // 📩 SEND MISSING ITEM + BARCODE TO ADMIN
   const initialAdminReqForm = {
@@ -691,6 +687,7 @@ export default function InventoryTab({
     setSelectedLinkProduct(null);
     setLinkSearchQuery("");
     setLinkSearchResults([]);
+    setIsReassigningBarcode(false);
     setIsLookingUpBarcode(true);
 
     try {
@@ -779,9 +776,9 @@ export default function InventoryTab({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [shopData?.canUseBarcodeScanner, scannerListening, shopData?._id]);
 
-  // Search full Master Catalog DB when linking an unrecognized barcode
+  // Search full Master Catalog DB when linking an unrecognized barcode or reassigning a wrong barcode
   useEffect(() => {
-    if (scanResult?.status !== 'unlinked' || selectedLinkProduct) return;
+    if ((scanResult?.status !== 'unlinked' && !isReassigningBarcode) || selectedLinkProduct) return;
     const q = linkSearchQuery.trim();
     if (q.length < 2) {
       setLinkSearchResults([]);
@@ -809,7 +806,47 @@ export default function InventoryTab({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [linkSearchQuery, scanResult?.status, selectedLinkProduct]);
+  }, [linkSearchQuery, scanResult?.status, isReassigningBarcode, selectedLinkProduct]);
+
+  const handleUnlinkWrongBarcode = async () => {
+    if (!scanResult?.barcode || !canReassignBarcode || isLinkingBarcode) return;
+    const ok = await confirmDialog({
+      title: 'Unlink Wrong Barcode',
+      message: `Remove barcode "${scanResult.barcode}" from "${scanResult.masterItem?.name || 'this product'}"? You can then link it to the right product.`,
+      confirmText: 'Unlink Barcode',
+    });
+    if (!ok) return;
+    setIsLinkingBarcode(true);
+    try {
+      const res = await shopFetch(shopData, `/shops/${shopData._id}/barcode-unlink`, {
+        method: 'POST',
+        body: JSON.stringify({
+          barcode: scanResult.barcode,
+          productId: scanResult.masterItem?._id || '',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Failed to unlink barcode', 'error');
+      } else {
+        toast(`🔓 Unlinked barcode "${scanResult.barcode}" from "${scanResult.masterItem?.name}"!`);
+        setIsReassigningBarcode(false);
+        setSelectedLinkProduct(null);
+        setLinkSearchQuery('');
+        setScanResult({
+          status: 'unlinked',
+          barcode: scanResult.barcode,
+          invItem: null,
+          masterItem: null,
+        });
+        if (fetchMasterCatalog) await fetchMasterCatalog();
+      }
+    } catch {
+      toast('Network error while unlinking barcode', 'error');
+    } finally {
+      setIsLinkingBarcode(false);
+    }
+  };
 
   const handleLinkBarcodeAndAdd = async () => {
     if (!scanResult?.barcode || !selectedLinkProduct?._id) return;
@@ -817,6 +854,14 @@ export default function InventoryTab({
     if (!Number.isFinite(priceNum) || priceNum < 0) {
       toast("Please enter a valid selling price (₹)", "error");
       return;
+    }
+    if (isReassigningBarcode) {
+      const ok = await confirmDialog({
+        title: 'Replace Barcode Product',
+        message: `Move barcode "${scanResult.barcode}" from "${scanResult.masterItem?.name || 'existing item'}" → "${selectedLinkProduct.name}" (${selectedLinkProduct.qnty || '-'}) and add to your store at ₹${priceNum}?`,
+        confirmText: 'Replace & Link',
+      });
+      if (!ok) return;
     }
     setIsLinkingBarcode(true);
     try {
@@ -837,6 +882,7 @@ export default function InventoryTab({
           productId: selectedLinkProduct._id,
           sellingPrice: priceNum,
           inStock: true,
+          forceReassign: isReassigningBarcode && canReassignBarcode,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -852,16 +898,22 @@ export default function InventoryTab({
         });
         setSelectedLinkProduct(null);
         setLinkSearchQuery("");
+        setIsReassigningBarcode(false);
       } else if (!res.ok) {
         toast(data.error || "Failed to link barcode", "error");
       } else {
-        toast(`🔗 Linked barcode ${scanResult.barcode} to "${selectedLinkProduct.name}" & added to store at ₹${priceNum}!`);
+        toast(
+          isReassigningBarcode
+            ? `🔄 Replaced barcode ${scanResult.barcode} → "${selectedLinkProduct.name}" & added to store at ₹${priceNum}!`
+            : `🔗 Linked barcode ${scanResult.barcode} to "${selectedLinkProduct.name}" & added to store at ₹${priceNum}!`
+        );
         if (fetchMasterCatalog) await fetchMasterCatalog();
         if (onInventoryRefresh) await onInventoryRefresh();
         setScanResult(null);
         setBarcodeInput("");
         setSelectedLinkProduct(null);
         setLinkSearchQuery("");
+        setIsReassigningBarcode(false);
       }
     } catch {
       toast("Network error while linking barcode", "error");
@@ -1090,7 +1142,7 @@ export default function InventoryTab({
             {(barcodeInput || scanResult) && (
               <button
                 type="button"
-                onClick={() => { setBarcodeInput(''); setScanResult(null); setSelectedLinkProduct(null); setLinkSearchQuery(''); setLinkSearchResults([]); }}
+                onClick={() => { setBarcodeInput(''); setScanResult(null); setSelectedLinkProduct(null); setLinkSearchQuery(''); setLinkSearchResults([]); setIsReassigningBarcode(false); }}
                 style={{ padding: '10px 12px', backgroundColor: '#fff', color: '#64748b', border: '1px solid #cbd5e1', borderRadius: '10px', fontWeight: 800, cursor: 'pointer' }}
               >
                 ✕
@@ -1099,7 +1151,7 @@ export default function InventoryTab({
           </div>
 
           {/* 🎯 CASE 1: BARCODE FOUND IN THIS SHOP'S INVENTORY */}
-          {scanResult?.status === 'in_shop' && scanResult.invItem && (
+          {scanResult?.status === 'in_shop' && scanResult.invItem && !isReassigningBarcode && (
             <div style={{ marginTop: '12px', backgroundColor: '#fff', borderRadius: '12px', padding: '14px', border: '2px solid #22c55e', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                 <div style={{ width: '50px', height: '50px', borderRadius: '10px', backgroundColor: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '22px' }}>
@@ -1174,12 +1226,31 @@ export default function InventoryTab({
                 >
                   {scanResult.invItem.inStock ? '🔴 Mark Out of Stock' : '🟢 Mark In Stock'}
                 </button>
+                {canReassignBarcode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsReassigningBarcode(true);
+                      setSelectedLinkProduct(null);
+                      setLinkSearchQuery('');
+                      setLinkSearchResults([]);
+                    }}
+                    style={{ padding: '9px 12px', backgroundColor: '#fffbeb', color: '#b45309', border: '1px solid #fde68a', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    ⚠️ Wrong Product? Change Barcode
+                  </button>
+                )}
               </div>
+              {!canReassignBarcode && (
+                <div style={{ width: '100%', fontSize: '0.73rem', color: '#64748b' }}>
+                  Wrong product on this barcode? Ask Admin to fix or enable Replace Barcode permission.
+                </div>
+              )}
             </div>
           )}
 
           {/* 📦 CASE 2: BARCODE FOUND IN MASTER CATALOG (NOT IN SHOP YET) */}
-          {scanResult?.status === 'in_catalog' && scanResult.masterItem && (
+          {scanResult?.status === 'in_catalog' && scanResult.masterItem && !isReassigningBarcode && (
             <div style={{ marginTop: '12px', backgroundColor: '#fff', borderRadius: '12px', padding: '14px', border: '2px solid #3b82f6', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
                 <div style={{ width: '50px', height: '50px', borderRadius: '10px', backgroundColor: '#f8fafc', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '22px' }}>
@@ -1242,44 +1313,93 @@ export default function InventoryTab({
                 >
                   ➕ Add to Store
                 </button>
+                {canReassignBarcode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsReassigningBarcode(true);
+                      setSelectedLinkProduct(null);
+                      setLinkSearchQuery('');
+                      setLinkSearchResults([]);
+                    }}
+                    style={{ padding: '9px 12px', backgroundColor: '#fffbeb', color: '#b45309', border: '1px solid #fde68a', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    ⚠️ Wrong Product? Change Barcode
+                  </button>
+                )}
               </div>
+              {!canReassignBarcode && (
+                <div style={{ width: '100%', fontSize: '0.73rem', color: '#64748b' }}>
+                  Wrong product on this barcode? Ask Admin to fix or enable Replace Barcode permission.
+                </div>
+              )}
             </div>
           )}
 
-          {/* 🔗 CASE 3: BARCODE NOT RECOGNIZED YET -> LINK EXISTING OR SEND TO ADMIN */}
-          {scanResult?.status === 'unlinked' && (
+          {/* 🔗 CASE 3: BARCODE NOT RECOGNIZED YET (OR REASSIGNING WRONG BARCODE) */}
+          {(scanResult?.status === 'unlinked' || isReassigningBarcode) && scanResult?.barcode && (
             <div style={{ marginTop: '12px', backgroundColor: '#fffbeb', borderRadius: '12px', padding: '14px', border: '2px solid #f59e0b' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '10px' }}>
                 <div>
                   <div style={{ fontWeight: 900, color: '#92400e', fontSize: '0.92rem' }}>
-                    🔗 Barcode "{scanResult.barcode}" was not found in the database
+                    {isReassigningBarcode
+                      ? `🔄 Replace Barcode "${scanResult.barcode}" (currently on: ${scanResult.masterItem?.name || 'another item'})`
+                      : `🔗 Barcode "${scanResult.barcode}" was not found in the database`}
                   </div>
                   <div style={{ fontSize: '0.78rem', color: '#b45309', fontWeight: 600 }}>
-                    Search an existing Master Catalog item to link this barcode, or send the new item details + barcode to Admin.
+                    {isReassigningBarcode
+                      ? 'Search the correct Master Catalog product below to move this barcode onto it, or unlink the wrong barcode first.'
+                      : 'Search an existing Master Catalog item to link this barcode, or send the new item details + barcode to Admin.'}
                   </div>
                 </div>
                 <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  {canRequestCatalog && (
-                    <button
-                      type="button"
-                      onClick={() => handleOpenSendToAdmin(scanResult.barcode)}
-                      style={{ padding: '7px 12px', backgroundColor: '#0f766e', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
-                    >
-                      📩 Send Item + Barcode to Admin
-                    </button>
-                  )}
-                  {shopData?.canAddMasterProducts && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsCreatingProduct(true);
-                        setNewProductForm(prev => ({ ...prev, barcode: scanResult.barcode }));
-                        setScanResult(null);
-                      }}
-                      style={{ padding: '7px 12px', backgroundColor: '#a21caf', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
-                    >
-                      ✨ Create Directly in Catalog
-                    </button>
+                  {isReassigningBarcode ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isLinkingBarcode}
+                        onClick={handleUnlinkWrongBarcode}
+                        style={{ padding: '7px 12px', backgroundColor: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+                      >
+                        🔓 Just Unlink Wrong Barcode
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsReassigningBarcode(false);
+                          setSelectedLinkProduct(null);
+                          setLinkSearchQuery('');
+                        }}
+                        style={{ padding: '7px 12px', backgroundColor: '#e2e8f0', color: '#334155', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+                      >
+                        ✕ Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      {canRequestCatalog && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenSendToAdmin(scanResult.barcode)}
+                          style={{ padding: '7px 12px', backgroundColor: '#0f766e', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+                        >
+                          📩 Send Item + Barcode to Admin
+                        </button>
+                      )}
+                      {shopData?.canAddMasterProducts && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsCreatingProduct(true);
+                            setNewProductForm(prev => ({ ...prev, barcode: scanResult.barcode }));
+                            setScanResult(null);
+                          }}
+                          style={{ padding: '7px 12px', backgroundColor: '#a21caf', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+                        >
+                          ✨ Create Directly in Catalog
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -1397,16 +1517,18 @@ export default function InventoryTab({
                       onClick={handleLinkBarcodeAndAdd}
                       style={{ padding: '9px 14px', backgroundColor: '#d97706', color: '#fff', border: 'none', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
                     >
-                      {isLinkingBarcode ? '⏳ Linking...' : '🔗 Link Barcode & Add to Store'}
+                      {isLinkingBarcode ? '⏳ Linking...' : (isReassigningBarcode ? '🔄 Replace & Link Barcode' : '🔗 Link Barcode & Add to Store')}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => handleOpenVariantModal(selectedLinkProduct, scanResult.barcode)}
-                      style={{ padding: '9px 12px', backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #7dd3fc', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
-                      title="Add a different pack size/variant with this barcode auto-filled"
-                    >
-                      ⚖️ Different Size?
-                    </button>
+                    {!isReassigningBarcode && (
+                      <button
+                        type="button"
+                        onClick={() => handleOpenVariantModal(selectedLinkProduct, scanResult.barcode)}
+                        style={{ padding: '9px 12px', backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #7dd3fc', borderRadius: '8px', fontWeight: 800, cursor: 'pointer' }}
+                        title="Add a different pack size/variant with this barcode auto-filled"
+                      >
+                        ⚖️ Different Size?
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => setSelectedLinkProduct(null)}

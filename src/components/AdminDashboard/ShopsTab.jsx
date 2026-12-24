@@ -103,6 +103,15 @@ export default function ShopsTab({ shops, shopForm, setShopForm, handleShopSubmi
             />
             <span style={{ fontWeight: 'bold', color: '#1e3a8a' }}>🔫 Enable Barcode Scanner (USB / Bluetooth Gun + Camera Scan + Scan-to-Link)</span>
           </label>
+          <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', ...inputStyle, gridColumn: '1 / -1', backgroundColor: shopForm.canReassignBarcode ? '#fffbeb' : '#fff', borderColor: shopForm.canReassignBarcode ? '#f59e0b' : '#cbd5e1' }}>
+            <input 
+              type="checkbox" 
+              checked={shopForm.canReassignBarcode || false} 
+              onChange={e => setShopForm({...shopForm, canReassignBarcode: e.target.checked})} 
+              style={{ transform: 'scale(1.2)' }}
+            />
+            <span style={{ fontWeight: 'bold', color: '#92400e' }}>🔄 Allow Replacing Wrong Barcodes (Unlink / Reassign existing barcode to another product)</span>
+          </label>
           <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer', ...inputStyle, gridColumn: '1 / -1', backgroundColor: shopForm.canRequestCatalogItems !== false ? '#f0fdfa' : '#fff', borderColor: shopForm.canRequestCatalogItems !== false ? '#14b8a6' : '#cbd5e1' }}>
             <input 
               type="checkbox" 

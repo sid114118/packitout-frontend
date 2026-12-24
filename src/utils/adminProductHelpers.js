@@ -245,6 +245,88 @@ export function exportRequestsToExcel({
   return totalRows;
 }
 
+export const CANONICAL_CATEGORIES = [
+  'Breakfast Cereals',
+  'Dairy, Bread & Eggs',
+  'Fruits & Veg',
+  'Atta & Rice',
+  'Dals & Pulses',
+  'Oil, Ghee & Salt',
+  'Sauces & Spreads',
+  'Chips & Namkeen',
+  'Drinks & Juices',
+  'Sweets & Chocolates',
+  'Ice Creams',
+  'Tea & Coffee',
+  'Instant Food',
+  'Bakery & Biscuits',
+  'Healthy & Diet Snacks',
+  'Spices & Condiments',
+  'Dry Fruits & Cereals',
+  'Bath & Body',
+  'Beauty & Grooming',
+  'Health & Pharma',
+  'Cleaners & Repellents',
+  'Baby Care',
+  'Pet Care',
+  'Pooja Needs',
+  'Home & Office',
+];
+
+export function getProductAllCategories(item) {
+  if (!item) return [];
+  const out = [];
+  const seen = new Set();
+  const add = (val) => {
+    const s = String(val || '').trim();
+    if (!s || s.toLowerCase() === 'nan') return;
+    const k = s.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(s);
+  };
+  add(item.category);
+  if (Array.isArray(item.extraCategories)) item.extraCategories.forEach(add);
+  return out;
+}
+
+export function getProductAllSubCategories(item) {
+  if (!item) return [];
+  const out = [];
+  const seen = new Set();
+  const add = (val) => {
+    const s = String(val || '').trim();
+    if (!s || s.toLowerCase() === 'nan') return;
+    const k = s.toLowerCase();
+    if (seen.has(k)) return;
+    seen.add(k);
+    out.push(s);
+  };
+  add(item.subCategory);
+  if (Array.isArray(item.extraSubCategories)) item.extraSubCategories.forEach(add);
+  return out;
+}
+
+export function productMatchesCategory(item, selectedCategory) {
+  if (!item || !selectedCategory) return false;
+  const searchLower = String(selectedCategory).trim().toLowerCase();
+  const searchKey = normalizeCategoryKey(selectedCategory);
+  return getProductAllCategories(item).some((c) => {
+    const cLower = c.toLowerCase();
+    return (
+      cLower.includes(searchLower) ||
+      searchLower.includes(cLower) ||
+      (searchKey && normalizeCategoryKey(c) === searchKey)
+    );
+  });
+}
+
+export function productMatchesSubCategory(item, selectedSub) {
+  if (!item || !selectedSub) return false;
+  const target = String(selectedSub).trim();
+  return getProductAllSubCategories(item).some((s) => s === target);
+}
+
 const CANONICAL_SUBCATEGORIES = {
   breakfastcereals: ['Breakfast Cereals', 'Kids Cereals'],
   dairybreadeggs: [
