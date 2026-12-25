@@ -16,6 +16,7 @@ import {
   downloadFileBlob,
   extractKhataMeta,
 } from '../../utils/billReceiptGenerator.js';
+import { buildUpiDeepLink } from '../../utils/upi.js';
 
 const LOOSE_PRESETS = [
   { label: '🍬 Sugar (Chini)', name: 'Loose Sugar (Chini)', qnty: '1 kg', emoji: '🍬', defaultPrice: 44 },
@@ -825,7 +826,12 @@ export default function CounterPosTab({
     ? totals.finalTotal
     : (paymentMethod === 'KHATA' && khataSplitEnabled && khataPaidVia === 'UPI' ? khataPreview.paidNowNum : 0);
   const upiIntentUri = hasShopUpi && activeUpiAmount > 0
-    ? `upi://pay?pa=${encodeURIComponent(shopData.upiId)}&pn=${encodeURIComponent(shopData.name || 'Store')}&am=${activeUpiAmount}&cu=INR&tn=${encodeURIComponent(`Store Bill #${Date.now().toString().slice(-4)}`)}`
+    ? buildUpiDeepLink({
+        upiId: shopData.upiId,
+        payeeName: shopData.name || 'Store',
+        amount: activeUpiAmount,
+        note: `Store Bill #${Date.now().toString().slice(-4)}`,
+      })
     : '';
   const upiQrImageUrl = upiIntentUri
     ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=8&data=${encodeURIComponent(upiIntentUri)}`

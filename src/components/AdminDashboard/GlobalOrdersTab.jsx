@@ -207,6 +207,7 @@ export default function GlobalOrdersTab({ orders }) {
                     </span>
                     <div style={{ fontSize: '0.7rem', color: '#64748b', marginTop: '3px', fontWeight: '700' }}>
                       {o.paymentMethod === 'POP' && isDelivery ? 'COD' : o.paymentMethod}
+                      {o.upiTransactionId ? ` · UTR: ${o.upiTransactionId}` : ''}
                     </div>
                   </td>
                   <td style={{ padding: '12px' }}>

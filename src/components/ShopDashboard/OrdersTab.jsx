@@ -419,9 +419,9 @@ function OrderCard({
     const isDelivery = order.fulfillmentType === 'DELIVERY';
     if (order.paymentMethod === 'POP' && !isPaid) {
       payBadge = { label: isDelivery ? '💵 Cash on Delivery' : '✋ Collect at Pickup', bg: '#ffedd5', fg: '#c2410c', border: '#fed7aa' };
-    } else if (isPaid && order.paymentMethod === 'UPI') payBadge = { label: '💳 UPI Received', bg: '#d1fae5', fg: '#059669', border: '#a7f3d0' };
+    } else if (isPaid && order.paymentMethod === 'UPI') payBadge = { label: order.upiTransactionId ? `💳 UPI (${order.upiTransactionId})` : '💳 UPI Received', bg: '#d1fae5', fg: '#059669', border: '#a7f3d0' };
     else if (isPaid) payBadge = { label: '💵 Paid in Person', bg: '#d1fae5', fg: '#059669', border: '#a7f3d0' };
-    else if (isUpiPending) payBadge = { label: '⏳ Awaiting UPI', bg: '#fef9c3', fg: '#854d0e', border: '#fde68a' };
+    else if (isUpiPending) payBadge = { label: order.upiTransactionId ? `⏳ UPI Ref: ${order.upiTransactionId}` : '⏳ Awaiting UPI', bg: '#fef9c3', fg: '#854d0e', border: '#fde68a' };
 
     // 🕒 Pickup time (set by customer at checkout)
     const isUrgent = Boolean(order.isUrgent);
@@ -1132,8 +1132,36 @@ function OrderCard({
             <div style={{ fontSize: '0.85rem', color: '#92400e', fontWeight: 800, marginBottom: '6px' }}>
               💸 Customer says they paid ₹{order.totalAmount} via UPI
             </div>
+            {order.upiTransactionId && (
+              <div style={{
+                marginBottom: '8px',
+                padding: '7px 10px',
+                borderRadius: '8px',
+                backgroundColor: '#fef3c7',
+                border: '1px dashed #d97706',
+                fontSize: '0.82rem',
+                color: '#78350f',
+                fontWeight: 900,
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: '8px',
+              }}>
+                <span>UTR / Txn ID: {order.upiTransactionId}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(order.upiTransactionId);
+                    toast('UTR copied!', 'success');
+                  }}
+                  style={{ background: '#fff', border: '1px solid #d97706', color: '#78350f', borderRadius: '6px', padding: '3px 8px', fontSize: '0.72rem', fontWeight: 800, cursor: 'pointer' }}
+                >
+                  Copy
+                </button>
+              </div>
+            )}
             <div style={{ fontSize: '0.75rem', color: '#92400e', marginBottom: '10px' }}>
-              Open your UPI app to confirm the money landed, then tap below.
+              Open your UPI app to match this UTR and confirm the money landed, then tap below.
             </div>
             <button
               onClick={() => markOrderPaid && markOrderPaid(order._id)}

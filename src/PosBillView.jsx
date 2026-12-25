@@ -4,6 +4,7 @@ import { cdnImage } from './utils/cloudinaryUrl.js';
 import { useToast } from './ui/DialogProvider.jsx';
 import { toWhatsAppPhone, getWhatsAppUrl } from './utils/whatsappShare.js';
 import { downloadReceiptPdf, extractKhataMeta } from './utils/billReceiptGenerator.js';
+import { buildUpiDeepLink } from './utils/upi.js';
 import ZeepzyWordmark from './ui/ZeepzyWordmark.jsx';
 
 export default function PosBillView({ orderId, onSetCartAndGo, onGoToShopStore }) {
@@ -164,7 +165,12 @@ export default function PosBillView({ orderId, onSetCartAndGo, onGoToShopStore }
     ? Number(bill.currentLiveKhataDue)
     : khata.newTotalDue;
   const khataPayUpiUri = liveKhataDue > 0 && shop.upiId && String(shop.upiId).includes('@')
-    ? `upi://pay?pa=${encodeURIComponent(shop.upiId)}&pn=${encodeURIComponent(shop.name || 'Store')}&am=${liveKhataDue}&cu=INR&tn=${encodeURIComponent(`Khata Bill #${bill.shortId}`)}`
+    ? buildUpiDeepLink({
+        upiId: shop.upiId,
+        payeeName: shop.name || 'Store',
+        amount: liveKhataDue,
+        note: `Khata Bill #${bill.shortId}`,
+      })
     : '';
 
   return (

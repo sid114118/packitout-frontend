@@ -286,6 +286,24 @@ export default function ReceiptModal({ selectedOrder, setSelectedOrder, onReorde
                 </div>
               )}
 
+              {selectedOrder.paymentMethod === 'UPI' && selectedOrder.upiTransactionId && (
+                <div style={{
+                  marginTop: '12px',
+                  padding: '8px 10px',
+                  borderRadius: '8px',
+                  backgroundColor: isPaymentPaid ? '#f0fdf4' : '#fffbeb',
+                  border: `1px solid ${isPaymentPaid ? '#bbf7d0' : '#fde68a'}`,
+                  fontSize: '0.78rem',
+                  fontWeight: 800,
+                  color: isPaymentPaid ? '#166534' : '#92400e',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                }}>
+                  <span>UPI Ref / UTR</span>
+                  <span>{selectedOrder.upiTransactionId}</span>
+                </div>
+              )}
+
               {/* PRINTER FOOTER */}
               <div style={{ textAlign: 'center', marginTop: '20px' }}>
                 <div style={{ fontSize: '0.8rem', color: '#94a3b8', fontWeight: '600' }}>

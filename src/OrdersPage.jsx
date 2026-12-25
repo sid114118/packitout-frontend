@@ -1298,6 +1298,13 @@ function OrderCard({ order, onOpen, onCancel, onReview, onReorderItem, onCustome
               {order.adjustedDelta > 0 ? `(+₹${order.adjustedDelta} adjusted in chat)` : `(-₹${Math.abs(order.adjustedDelta)} adjusted in chat)`}
             </div>
           ) : null}
+          {order.paymentMethod === 'UPI' && order.upiTransactionId && (
+            <div style={{ marginTop: '4px' }}>
+              <span style={{ display: 'inline-block', padding: '2px 8px', borderRadius: '999px', fontSize: '0.68rem', fontWeight: 900, background: order.paymentStatus === 'Paid' ? '#dcfce7' : '#fef9c3', color: order.paymentStatus === 'Paid' ? '#15803d' : '#854d0e', border: `1px solid ${order.paymentStatus === 'Paid' ? '#86efac' : '#fde68a'}` }}>
+                {order.paymentStatus === 'Paid' ? '✅' : '⏳'} UPI Ref: {order.upiTransactionId}
+              </span>
+            </div>
+          )}
           {order.paymentMethod === 'KHATA' && (
             <div style={{ marginTop: '4px' }}>
               {order.paymentStatus === 'Paid' ? (

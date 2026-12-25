@@ -2,30 +2,22 @@ import React, { useRef, useState } from 'react';
 import useScrollToTop from './useScrollToTop';
 import { userFetch } from './utils/api';
 import { trackEvent } from './utils/analyticsEngine.js';
+import { buildUpiDeepLink } from './utils/upi.js';
+import { saveCheckoutDraft, clearCheckoutDraft, validateUpiRefClient } from './utils/checkoutRecovery.js';
 
 // Payment flow (post-Razorpay refactor):
-//   'UPI' — customer transfers directly to the shop's UPI ID. We open a
-//           UPI deep link (upi://pay?pa=...) so the user's UPI app launches
-//           pre-filled with the amount. The order is created with
-//           paymentStatus='PendingVerification'; the shop confirms receipt
-//           from their OrdersTab via POST /orders/:id/mark-paid.
-//   'POP' — pay on pickup. Order is created with paymentStatus='Unpaid';
-//           flips to 'Paid' when the shop marks it Picked Up ✅.
+//   'UPI' — customer transfers directly to the shop's UPI ID via QR, Copy
+//           UPI ID, or deep link, then pastes their Transaction ID / UTR.
+//           Order is created with paymentStatus='PendingVerification'; the shop
+//           matches the UTR and confirms via POST /orders/:id/mark-paid.
+//   'POP' — Cash on Delivery (DELIVERY) or Pay at Shop (PICKUP). Order is created
+//           with paymentStatus='Unpaid'; flips to 'Paid' on completion.
 // No payment gateway involved — money flows directly to the shop's bank.
-
-const buildUpiDeepLink = ({ upiId, payeeName, amount, note }) => {
-  const params = new URLSearchParams();
-  params.set('pa', upiId);
-  if (payeeName) params.set('pn', payeeName);
-  params.set('am', Number(amount).toFixed(2));
-  params.set('cu', 'INR');
-  if (note) params.set('tn', note);
-  return `upi://pay?${params.toString()}`;
-};
 
 export default function Payment({
   user, cart, targetShop, finalBill, useCoins, coinsUsed,
   pickupTime, isUrgent, fulfillmentType = 'PICKUP', deliveryAddress = null, deliveryFee = 0,
+  initialDraft = null,
   onUserUpdate, onBack, onCheckoutSuccess
 }) {
   useScrollToTop();
@@ -35,10 +27,19 @@ export default function Payment({
   const [status, setStatus] = useState("");
   const shopUpiId = String(targetShop?.upiId || '').trim();
   const shopHasUpi = shopUpiId.includes('@');
+  const [restoredNotice] = useState(() => Boolean(initialDraft?.step === 'payment' && initialDraft?.upiStep === 'pay'));
   // Default to UPI if the shop supports it; otherwise the only option is POP.
-  const [paymentMethod, setPaymentMethod] = useState(shopHasUpi ? 'UPI' : 'POP');
+  const [paymentMethod, setPaymentMethod] = useState(() => {
+    if (initialDraft?.paymentMethod === 'POP') return 'POP';
+    if (initialDraft?.paymentMethod === 'UPI' && shopHasUpi) return 'UPI';
+    return shopHasUpi ? 'UPI' : 'POP';
+  });
   // Multi-step UPI flow: 'choose' → 'pay' → posting order
-  const [upiStep, setUpiStep] = useState('choose');
+  const [upiStep, setUpiStep] = useState(() =>
+    (initialDraft?.upiStep === 'pay' && shopHasUpi) ? 'pay' : 'choose'
+  );
+  const [upiTxnId, setUpiTxnId] = useState(() => initialDraft?.upiTransactionId || '');
+  const [utrError, setUtrError] = useState('');
   // Single-submit guard — set synchronously the moment the button is tapped so
   // a rapid double-tap can't fire two order POSTs. The previous status-string
   // check read stale state and let double orders slip through.
@@ -100,12 +101,13 @@ export default function Payment({
       };
     });
 
-  const placeOrder = async (method) => {
+  const placeOrder = async (method, upiTransactionId = '') => {
     const response = await userFetch(user, '/orders', {
       method: 'POST',
       body: JSON.stringify({
         shopId: targetShop._id,
         paymentMethod: method,
+        upiTransactionId: method === 'UPI' ? upiTransactionId : undefined,
         items: cleanCartItems(),
         coinsUsed: useCoins ? Number(coinsUsed || 0) : 0,
         pickupTime: safePickup.pickupTime,
@@ -190,28 +192,72 @@ export default function Payment({
     }
   };
 
-  const handleOpenUpiApp = () => {
-    if (!shopHasUpi) return;
-    const link = buildUpiDeepLink({
-      upiId: shopUpiId,
-      payeeName: targetShop?.name || 'Shop',
-      amount: safeFinalBill,
-      note: `Order from ${user?.name || 'customer'}`,
+  React.useEffect(() => {
+    saveCheckoutDraft({
+      step: 'payment',
+      paymentMethod,
+      upiStep,
+      upiTransactionId: upiTxnId,
     });
-    // Use a hidden anchor + window.location so desktop browsers don't get
-    // stuck on a blank tab when no UPI handler exists. We DON'T navigate the
-    // SPA away — UPI apps intercept the link before navigation completes.
-    window.location.href = link;
+  }, [paymentMethod, upiStep, upiTxnId]);
+
+  const upiLink = shopHasUpi
+    ? buildUpiDeepLink({
+        upiId: shopUpiId,
+        payeeName: targetShop?.name || 'Shop',
+        amount: safeFinalBill,
+        note: `Order from ${user?.name || 'customer'}`,
+      })
+    : '';
+  const upiQrUrl = upiLink
+    ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=8&data=${encodeURIComponent(upiLink)}`
+    : '';
+
+  const handleEnterUpiPayStep = () => {
+    if (!shopHasUpi) return;
+    setUtrError('');
     setUpiStep('pay');
+    saveCheckoutDraft({
+      step: 'payment',
+      paymentMethod: 'UPI',
+      upiStep: 'pay',
+      upiTransactionId: upiTxnId,
+    });
+  };
+
+  const handleOpenUpiApp = () => {
+    if (!upiLink) return;
+    saveCheckoutDraft({
+      step: 'payment',
+      paymentMethod: 'UPI',
+      upiStep: 'pay',
+      upiTransactionId: upiTxnId,
+    });
+    setUpiStep('pay');
+    window.location.href = upiLink;
   };
 
   const handleConfirmUpiPaid = async () => {
     if (submittingRef.current) return;
+    if (!targetShop?._id || !user?._id) {
+      setStatus('❌ Missing shop or user info.');
+      setTimeout(() => setStatus(''), 3000);
+      return;
+    }
+    const check = validateUpiRefClient(upiTxnId);
+    if (!check.ok) {
+      setUtrError(check.error);
+      setStatus(`⚠️ ${check.error}`);
+      setTimeout(() => setStatus(''), 3500);
+      return;
+    }
+    setUtrError('');
     submittingRef.current = true;
     setIsSubmitting(true);
-    setStatus('⏳ Placing order…');
+    setStatus('⏳ Verifying & placing order…');
     try {
-      await placeOrder('UPI');
+      await placeOrder('UPI', check.value);
+      clearCheckoutDraft();
       trackEvent('PURCHASE_COMPLETED', {
         method: 'UPI',
         amount: safeFinalBill,
@@ -224,8 +270,10 @@ export default function Payment({
       setStatus('✅ Order placed — the shop will confirm your UPI payment shortly.');
       setTimeout(() => onCheckoutSuccess(), 350);
     } catch (err) {
-      setStatus(`❌ ${err.message || 'Failed to place order'}`);
-      setTimeout(() => setStatus(''), 3500);
+      const msg = err.message || 'Failed to place order';
+      setUtrError(msg);
+      setStatus(`❌ ${msg}`);
+      setTimeout(() => setStatus(''), 4000);
       submittingRef.current = false;
       setIsSubmitting(false);
     }
@@ -234,11 +282,38 @@ export default function Payment({
   const handleCopyUpi = async () => {
     try {
       await navigator.clipboard.writeText(shopUpiId);
-      setStatus('📋 UPI ID copied');
+      setStatus('📋 Shop UPI ID copied');
       setTimeout(() => setStatus(''), 2000);
     } catch {
       setStatus('❌ Could not copy — long-press to copy manually');
       setTimeout(() => setStatus(''), 3000);
+    }
+  };
+
+  const handleCopyAmount = async () => {
+    try {
+      await navigator.clipboard.writeText(safeFinalBill.toFixed(2));
+      setStatus(`📋 Amount ₹${safeFinalBill.toFixed(2)} copied`);
+      setTimeout(() => setStatus(''), 2000);
+    } catch {
+      setStatus('❌ Could not copy amount');
+      setTimeout(() => setStatus(''), 2500);
+    }
+  };
+
+  const handlePasteUtr = async () => {
+    try {
+      const text = await navigator.clipboard.readText();
+      if (text) {
+        const cleaned = text.trim().replace(/\s+/g, '').toUpperCase();
+        setUpiTxnId(cleaned);
+        setUtrError('');
+        setStatus('📋 Transaction ID pasted');
+        setTimeout(() => setStatus(''), 1800);
+      }
+    } catch {
+      setStatus('Long-press the box and tap Paste');
+      setTimeout(() => setStatus(''), 2200);
     }
   };
 
@@ -293,9 +368,9 @@ export default function Payment({
                 />
                 <div style={{ fontSize: '1.5rem', marginRight: '12px' }}>📱</div>
                 <div>
-                  <div style={{ fontWeight: '800', color: '#111827', fontSize: '1rem' }}>UPI to Shop</div>
+                  <div style={{ fontWeight: '800', color: '#111827', fontSize: '1rem' }}>UPI to Shop (QR / UPI ID)</div>
                   <div style={{ fontSize: '0.75rem', color: shopHasUpi ? '#22c55e' : '#94a3b8', fontWeight: '600', marginTop: '2px' }}>
-                    {shopHasUpi ? `Pays directly to ${targetShop?.name || 'the shop'}` : 'This shop has not set up UPI'}
+                    {shopHasUpi ? `Pay ${targetShop?.name || 'the shop'} & enter Transaction ID / UTR` : 'This shop has not set up UPI'}
                   </div>
                 </div>
               </label>
@@ -309,8 +384,14 @@ export default function Payment({
                 />
                 <div style={{ fontSize: '1.5rem', marginRight: '12px' }}>💵</div>
                 <div>
-                  <div style={{ fontWeight: '800', color: '#111827', fontSize: '1rem' }}>Pay on Shop</div>
-                  <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', marginTop: '2px' }}>Pay cash or UPI at the counter when you pick up</div>
+                  <div style={{ fontWeight: '800', color: '#111827', fontSize: '1rem' }}>
+                    {isDelivery ? 'Cash on Delivery (COD)' : 'Pay on Shop'}
+                  </div>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', fontWeight: '600', marginTop: '2px' }}>
+                    {isDelivery
+                      ? `Pay ₹${safeFinalBill.toFixed(2)} cash when the delivery partner arrives`
+                      : 'Pay cash or UPI at the counter when you pick up'}
+                  </div>
                 </div>
               </label>
 
@@ -319,29 +400,144 @@ export default function Payment({
         )}
 
         {upiStep === 'pay' && (
-          <div style={{ backgroundColor: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 2px 8px rgba(0,0,0,0.02)' }}>
-            <h3 style={{ fontSize: '1.05rem', fontWeight: '800', color: '#111827', marginBottom: '6px' }}>Send ₹{safeFinalBill.toFixed(2)} to the shop</h3>
-            <p style={{ fontSize: '0.85rem', color: '#475569', marginTop: 0, marginBottom: '14px' }}>
-              Pay {targetShop?.name || 'the shop'} on your UPI app. After it goes through, tap "I've paid" and the shop will verify it from their side.
-            </p>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', padding: '12px 14px', borderRadius: '10px', marginBottom: '14px' }}>
-              <div style={{ overflow: 'hidden' }}>
-                <div style={{ fontSize: '0.7rem', color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Shop UPI ID</div>
-                <div style={{ fontSize: '1rem', color: '#0f172a', fontWeight: 800, marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis' }}>{shopUpiId}</div>
+          <div style={{ backgroundColor: 'white', borderRadius: '14px', padding: '18px', boxShadow: '0 2px 10px rgba(0,0,0,0.04)', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            {restoredNotice && (
+              <div style={{
+                backgroundColor: '#eff6ff',
+                border: '1px solid #bfdbfe',
+                color: '#1e40af',
+                padding: '10px 12px',
+                borderRadius: '10px',
+                fontSize: '0.82rem',
+                fontWeight: 700,
+              }}>
+                🔄 Checkout restored after app switch. Enter your UPI Transaction ID / UTR below to complete your {isDelivery ? 'Home Delivery' : 'Pickup'} order.
               </div>
-              <button onClick={handleCopyUpi} style={{ background: 'white', border: '1px solid #cbd5e1', color: '#0f172a', fontWeight: 700, padding: '8px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}>Copy</button>
+            )}
+
+            <div>
+              <h3 style={{ fontSize: '1.08rem', fontWeight: '900', color: '#111827', margin: '0 0 4px' }}>
+                Step 1: Pay ₹{safeFinalBill.toFixed(2)} to {targetShop?.name || 'the shop'}
+              </h3>
+              <p style={{ fontSize: '0.83rem', color: '#475569', margin: 0, lineHeight: 1.4 }}>
+                Copy the UPI ID or scan the QR in GPay / PhonePe / Paytm / BHIM. Your progress stays saved while you switch apps.
+              </p>
             </div>
+
+            {upiQrUrl && (
+              <div style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                padding: '14px',
+                borderRadius: '12px',
+                backgroundColor: '#f8fafc',
+                border: '1px solid #e2e8f0',
+              }}>
+                <img
+                  src={upiQrUrl}
+                  alt={`UPI QR for ${shopUpiId}`}
+                  width={185}
+                  height={185}
+                  style={{ borderRadius: '10px', backgroundColor: '#fff', padding: '6px', border: '1px solid #e2e8f0' }}
+                />
+                <div style={{ fontSize: '0.74rem', color: '#475569', fontWeight: 700, marginTop: '8px', textAlign: 'center' }}>
+                  Scan QR or screenshot it & use <strong>"Scan from Gallery"</strong> inside GPay / PhonePe
+                </div>
+              </div>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px', alignItems: 'center', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', padding: '11px 13px', borderRadius: '10px' }}>
+              <div style={{ overflow: 'hidden' }}>
+                <div style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 800, textTransform: 'uppercase' }}>Shop UPI ID</div>
+                <div style={{ fontSize: '0.96rem', color: '#0f172a', fontWeight: 900, marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis' }}>{shopUpiId}</div>
+              </div>
+              <button type="button" onClick={handleCopyUpi} style={{ background: 'white', border: '1px solid #cbd5e1', color: '#0f172a', fontWeight: 800, padding: '8px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}>
+                📋 Copy UPI
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '10px 13px', borderRadius: '10px' }}>
+              <div>
+                <div style={{ fontSize: '0.68rem', color: '#15803d', fontWeight: 800, textTransform: 'uppercase' }}>Exact Amount to Pay</div>
+                <div style={{ fontSize: '1.05rem', color: '#166534', fontWeight: 900 }}>₹{safeFinalBill.toFixed(2)}</div>
+              </div>
+              <button type="button" onClick={handleCopyAmount} style={{ background: 'white', border: '1px solid #86efac', color: '#166534', fontWeight: 800, padding: '7px 11px', borderRadius: '8px', fontSize: '0.78rem', cursor: 'pointer' }}>
+                📋 Copy Amount
+              </button>
+            </div>
+
             <button
+              type="button"
               onClick={handleOpenUpiApp}
-              style={{ width: '100%', padding: '14px', backgroundColor: '#0c831f', color: 'white', border: 'none', borderRadius: '10px', fontWeight: 900, fontSize: '1rem', cursor: 'pointer', marginBottom: '10px' }}
+              style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: 'white', border: 'none', borderRadius: '10px', fontWeight: 800, fontSize: '0.92rem', cursor: 'pointer' }}
             >
-              Open UPI App Again
+              📱 Open UPI App (BHIM / Paytm / Other)
             </button>
+
+            {/* Step 2: Transaction ID / UTR Entry */}
+            <div style={{ borderTop: '1.5px dashed #e2e8f0', paddingTop: '14px' }}>
+              <div style={{ fontSize: '0.95rem', fontWeight: 900, color: '#0f172a', marginBottom: '4px' }}>
+                Step 2: Enter Payment Transaction ID / UTR *
+              </div>
+              <div style={{ fontSize: '0.78rem', color: '#64748b', marginBottom: '8px', lineHeight: 1.4 }}>
+                After payment succeeds, copy the <strong>12-digit UTR / UPI Ref No.</strong> (or PhonePe / GPay Transaction ID) and paste it here:
+              </div>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <input
+                  type="text"
+                  placeholder="e.g. 435109283712 or T2412..."
+                  value={upiTxnId}
+                  onChange={(e) => {
+                    setUpiTxnId(e.target.value.replace(/\s+/g, '').toUpperCase());
+                    if (utrError) setUtrError('');
+                  }}
+                  maxLength={45}
+                  disabled={isSubmitting}
+                  style={{
+                    flex: 1,
+                    padding: '12px',
+                    borderRadius: '10px',
+                    border: utrError ? '2px solid #ef4444' : '1.5px solid #cbd5e1',
+                    fontSize: '0.96rem',
+                    fontWeight: 800,
+                    letterSpacing: '0.6px',
+                    boxSizing: 'border-box',
+                    color: '#0f172a',
+                    backgroundColor: '#fff',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={handlePasteUtr}
+                  disabled={isSubmitting}
+                  style={{
+                    padding: '0 12px',
+                    borderRadius: '10px',
+                    border: '1px solid #cbd5e1',
+                    backgroundColor: '#f8fafc',
+                    color: '#334155',
+                    fontWeight: 800,
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  Paste
+                </button>
+              </div>
+              {utrError && (
+                <div style={{ marginTop: '6px', color: '#b91c1c', fontSize: '0.78rem', fontWeight: 700 }}>
+                  ⚠️ {utrError}
+                </div>
+              )}
+            </div>
+
             <button
+              type="button"
               onClick={() => setUpiStep('choose')}
-              style={{ width: '100%', padding: '12px', backgroundColor: 'white', color: '#0f172a', border: '1px solid #cbd5e1', borderRadius: '10px', fontWeight: 700, fontSize: '0.9rem', cursor: 'pointer' }}
+              style={{ width: '100%', padding: '11px', backgroundColor: 'white', color: '#475569', border: '1px solid #cbd5e1', borderRadius: '10px', fontWeight: 700, fontSize: '0.86rem', cursor: 'pointer' }}
             >
-              Choose a different payment method
+              ← Change Payment Method
             </button>
           </div>
         )}
@@ -356,12 +552,12 @@ export default function Payment({
       <div style={{ position: 'fixed', bottom: '70px', left: 0, right: 0, backgroundColor: 'white', padding: '12px 16px', borderTop: '1px solid #e5e7eb', boxShadow: '0 -4px 10px rgba(0,0,0,0.03)', zIndex: 90 }}>
         {upiStep === 'choose' && paymentMethod === 'UPI' && (
           <button
-            onClick={handleOpenUpiApp}
+            onClick={handleEnterUpiPayStep}
             disabled={!shopHasUpi || isSubmitting}
             aria-busy={isSubmitting}
             style={{ width: '100%', maxWidth: '800px', margin: '0 auto', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '16px 20px', backgroundColor: '#0c831f', color: 'white', border: 'none', borderRadius: '12px', fontWeight: '900', fontSize: '1.1rem', cursor: shopHasUpi ? 'pointer' : 'not-allowed', boxShadow: '0 4px 12px rgba(12, 131, 31, 0.3)', opacity: shopHasUpi ? 1 : 0.55, transition: 'all 0.2s ease' }}
           >
-            Pay ₹{safeFinalBill.toFixed(2)} via UPI
+            Continue to UPI Payment — ₹{safeFinalBill.toFixed(2)}
           </button>
         )}
         {upiStep === 'choose' && paymentMethod === 'POP' && (
@@ -371,7 +567,7 @@ export default function Payment({
             aria-busy={isSubmitting}
             style={{ width: '100%', maxWidth: '800px', margin: '0 auto', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '16px 20px', backgroundColor: '#0c831f', color: 'white', border: 'none', borderRadius: '12px', fontWeight: '900', fontSize: '1.1rem', cursor: 'pointer', boxShadow: '0 4px 12px rgba(12, 131, 31, 0.3)', opacity: isSubmitting ? 0.7 : 1, transition: 'all 0.2s ease' }}
           >
-            {isSubmitting ? 'Processing…' : `Place Order for ₹${safeFinalBill.toFixed(2)}`}
+            {isSubmitting ? 'Processing…' : `Place ${isDelivery ? 'COD ' : ''}Order for ₹${safeFinalBill.toFixed(2)}`}
           </button>
         )}
         {upiStep === 'pay' && (
@@ -379,9 +575,9 @@ export default function Payment({
             onClick={handleConfirmUpiPaid}
             disabled={isSubmitting}
             aria-busy={isSubmitting}
-            style={{ width: '100%', maxWidth: '800px', margin: '0 auto', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '16px 20px', backgroundColor: '#0c831f', color: 'white', border: 'none', borderRadius: '12px', fontWeight: '900', fontSize: '1.1rem', cursor: 'pointer', boxShadow: '0 4px 12px rgba(12, 131, 31, 0.3)', opacity: isSubmitting ? 0.7 : 1, transition: 'all 0.2s ease' }}
+            style={{ width: '100%', maxWidth: '800px', margin: '0 auto', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '16px 20px', backgroundColor: upiTxnId.trim().length >= 8 ? '#0c831f' : '#334155', color: 'white', border: 'none', borderRadius: '12px', fontWeight: '900', fontSize: '1.05rem', cursor: 'pointer', boxShadow: '0 4px 12px rgba(12, 131, 31, 0.3)', opacity: isSubmitting ? 0.7 : 1, transition: 'all 0.2s ease' }}
           >
-            {isSubmitting ? 'Placing order…' : `I've paid ₹${safeFinalBill.toFixed(2)} via UPI`}
+            {isSubmitting ? 'Placing order…' : `✅ Place Order with Transaction ID (₹${safeFinalBill.toFixed(2)})`}
           </button>
         )}
       </div>

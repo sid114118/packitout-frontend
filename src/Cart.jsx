@@ -8,6 +8,12 @@ import { trackEvent } from './utils/analyticsEngine.js';
 import { userFetch } from './utils/api.js';
 import { detectCurrentPosition, reverseGeocode } from './utils/geolocation.js';
 import LocationMapPicker from './components/ui/LocationMapPicker.jsx';
+import {
+  computeCartSignature,
+  loadCheckoutDraft,
+  saveCheckoutDraft,
+  clearCheckoutDraft,
+} from './utils/checkoutRecovery.js';
 import { useCoinConfig, calcCoinRedemption, calcOnlineEarnPreview } from './ui/CoinConfigProvider.jsx';
 
 const BASE_URL = (import.meta.env.VITE_API_BASE || "https://darkslategrey-snail-415133.hostingersite.com");
@@ -40,16 +46,25 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
   useScrollToTop();
   const { config: coinConfig } = useCoinConfig();
 
-  const [targetShop, setTargetShop] = useState(null);
-  const [loadingShops, setLoadingShops] = useState(true);
+  // Restore saved checkout step/delivery/UPI state across Android tab reloads during app switch.
+  const initialDraft = React.useMemo(
+    () => loadCheckoutDraft({ userId: user?._id, cart }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    []
+  );
+  const cartSignature = React.useMemo(() => computeCartSignature(cart), [cart]);
+
+  const [targetShop, setTargetShop] = useState(() => initialDraft?.targetShop || null);
+  const [loadingShops, setLoadingShops] = useState(() => !initialDraft?.targetShop);
 
   // 🚦 Checkout step: 'cart' → 'pickup' → 'payment'
-  const [step, setStep] = useState('cart');
+  const [step, setStep] = useState(() => initialDraft?.step || 'cart');
 
   // 🛵 Fulfillment Type: 'PICKUP' vs 'DELIVERY'
-  const [fulfillmentType, setFulfillmentType] = useState('PICKUP');
+  const [fulfillmentType, setFulfillmentType] = useState(() => initialDraft?.fulfillmentType || 'PICKUP');
   const [addresses, setAddresses] = useState([]);
-  const [selectedAddressId, setSelectedAddressId] = useState(null);
+  const [selectedAddressId, setSelectedAddressId] = useState(() => initialDraft?.selectedAddressId || null);
+  const [restoredAddress] = useState(() => initialDraft?.selectedAddress || null);
   const [showAddressModal, setShowAddressModal] = useState(false);
   const [editingAddressId, setEditingAddressId] = useState(null);
   const [newAddressForm, setNewAddressForm] = useState({
@@ -238,7 +253,11 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
     }
   };
 
-  const selectedAddress = addresses.find(a => String(a._id) === String(selectedAddressId)) || addresses[0] || null;
+  const selectedAddress =
+    addresses.find(a => String(a._id) === String(selectedAddressId)) ||
+    restoredAddress ||
+    addresses[0] ||
+    null;
 
   // Phone modal shows when user clicks checkout without a saved phone.
   const [showPhoneModal, setShowPhoneModal] = useState(false);
@@ -275,10 +294,10 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
   };
 
   // 🕒 Pickup-time selection (set on the PickupTimePicker step)
-  const [pickup, setPickup] = useState({ pickupTime: null, isUrgent: false });
+  const [pickup, setPickup] = useState(() => initialDraft?.pickup || { pickupTime: null, isUrgent: false });
 
   // 🪙 Coin Discount State
-  const [useCoins, setUseCoins] = useState(false);
+  const [useCoins, setUseCoins] = useState(() => Boolean(initialDraft?.useCoins));
 
   // 🧮 BILL CALCULATIONS
   const totalMRP = cart.reduce((sum, item) => {
@@ -356,6 +375,7 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
 
   // --- 🛒 ADD/REMOVE ITEM LOGIC ---
   const updateQty = (productId, delta) => {
+    clearCheckoutDraft();
     setCart(prevCart => {
       return prevCart.map(item => {
         if (item && item._id === productId) {
@@ -426,6 +446,61 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
       .catch(() => setLoadingShops(false));
   }, [cartShopId]);
 
+  // Keep checkout recovery state synced whenever user is on pickup or payment step.
+  useEffect(() => {
+    if (!cart || cart.length === 0) {
+      clearCheckoutDraft();
+      return;
+    }
+    if (step === 'pickup' || step === 'payment') {
+      saveCheckoutDraft({
+        userId: user?._id || '',
+        cartShopId,
+        cartSignature,
+        step,
+        fulfillmentType,
+        selectedAddressId: selectedAddress?._id || selectedAddressId || null,
+        selectedAddress: fulfillmentType === 'DELIVERY' ? selectedAddress : null,
+        deliveryFee: fulfillmentType === 'DELIVERY' ? deliveryFee : 0,
+        useCoins,
+        pickup,
+        targetShop: targetShop ? {
+          _id: targetShop._id,
+          name: targetShop.name,
+          phone: targetShop.phone,
+          pincode: targetShop.pincode,
+          fullAddress: targetShop.fullAddress,
+          upiId: targetShop.upiId,
+          shopImage: targetShop.shopImage,
+          isOpen: targetShop.isOpen,
+          acceptsPreOrders: targetShop.acceptsPreOrders,
+          coinsRedeemEnabled: targetShop.coinsRedeemEnabled,
+          coinsEarnEnabled: targetShop.coinsEarnEnabled,
+          deliveryEnabledByAdmin: targetShop.deliveryEnabledByAdmin,
+          deliveryActive: targetShop.deliveryActive,
+          deliveryMinOrder: targetShop.deliveryMinOrder,
+          deliveryFee: targetShop.deliveryFee,
+          deliveryMaxDistanceKm: targetShop.deliveryMaxDistanceKm,
+          deliveryEstimatedMins: targetShop.deliveryEstimatedMins,
+          location: targetShop.location,
+        } : null,
+      });
+    }
+  }, [
+    cart,
+    user?._id,
+    cartShopId,
+    cartSignature,
+    step,
+    fulfillmentType,
+    selectedAddressId,
+    selectedAddress,
+    deliveryFee,
+    useCoins,
+    pickup,
+    targetShop,
+  ]);
+
   // --- EMPTY CART UI (Premium Redesign) ---
   if (!cart || cart.length === 0) {
     return (
@@ -454,7 +529,10 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
     return (
       <PickupTimePicker
         finalBill={finalBill}
-        onBack={() => setStep('cart')}
+        onBack={() => {
+          saveCheckoutDraft({ step: 'cart', upiStep: 'choose' });
+          setStep('cart');
+        }}
         onContinue={(choice) => {
           setPickup(choice);
           setStep('payment');
@@ -478,9 +556,17 @@ export default function Cart({ cart, setCart, user, onUserUpdate, onBack, onChec
         fulfillmentType={fulfillmentType}
         deliveryAddress={fulfillmentType === 'DELIVERY' ? selectedAddress : null}
         deliveryFee={fulfillmentType === 'DELIVERY' ? deliveryFee : 0}
+        initialDraft={initialDraft}
         onUserUpdate={onUserUpdate}
-        onBack={() => setStep(fulfillmentType === 'DELIVERY' ? 'cart' : 'pickup')}
-        onCheckoutSuccess={onCheckoutSuccess}
+        onBack={() => {
+          const prevStep = fulfillmentType === 'DELIVERY' ? 'cart' : 'pickup';
+          saveCheckoutDraft({ step: prevStep, upiStep: 'choose' });
+          setStep(prevStep);
+        }}
+        onCheckoutSuccess={() => {
+          clearCheckoutDraft();
+          onCheckoutSuccess();
+        }}
       />
     );
   }

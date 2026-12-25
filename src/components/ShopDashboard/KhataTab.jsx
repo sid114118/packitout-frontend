@@ -11,6 +11,7 @@ import {
   KHATA_LAUNCH_DATE,
 } from '../../utils/billReceiptGenerator.js';
 import { getPublicBillUrl } from '../../utils/whatsappShare.js';
+import { buildUpiDeepLink } from '../../utils/upi.js';
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -572,7 +573,12 @@ export default function KhataTab({
   const { summary, pendingApprovals } = khataData;
 
   const jamaUpiUri = hasShopUpi && r2(jamaAmount) > 0
-    ? `upi://pay?pa=${encodeURIComponent(shopData.upiId)}&pn=${encodeURIComponent(shopData.name || 'Store')}&am=${r2(jamaAmount)}&cu=INR&tn=${encodeURIComponent(`Khata Jama ${detailAccount?.customerPhone || ''}`)}`
+    ? buildUpiDeepLink({
+        upiId: shopData.upiId,
+        payeeName: shopData.name || 'Store',
+        amount: r2(jamaAmount),
+        note: `Khata Jama ${detailAccount?.customerPhone || ''}`,
+      })
     : '';
 
   return (

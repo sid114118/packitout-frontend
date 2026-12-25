@@ -3,6 +3,7 @@ import { userFetch, BASE_URL } from '../../utils/api.js';
 import { useToast } from '../../ui/DialogProvider.jsx';
 import { openWhatsAppChat } from '../../utils/whatsappShare.js';
 import { downloadKhataStatementPdf, downloadReceiptPdf, extractKhataMeta, enrichTransactionsWithRunningBalance } from '../../utils/billReceiptGenerator.js';
+import { buildUpiDeepLink } from '../../utils/upi.js';
 
 const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 
@@ -153,7 +154,12 @@ export default function MyKhataModal({ open, onClose, user, onKhataUpdated }) {
   const totalSettled = enrichedPassbook.transactions.length > 0 ? enrichedPassbook.totalSettled : r2(detailAccount?.totalSettled);
   const validPayAmt = Math.min(currentBal, Math.max(0, r2(payAmount)));
   const upiDeepLink = hasShopUpi && validPayAmt > 0
-    ? `upi://pay?pa=${encodeURIComponent(shop.upiId)}&pn=${encodeURIComponent(shop.name || 'Store')}&am=${validPayAmt}&cu=INR&tn=${encodeURIComponent(`Khata Pay ${user.name || user.phone || ''}`)}`
+    ? buildUpiDeepLink({
+        upiId: shop.upiId,
+        payeeName: shop.name || 'Store',
+        amount: validPayAmt,
+        note: `Khata Pay ${user.name || user.phone || ''}`,
+      })
     : '';
 
   const handleClaimUpiPayment = async (e) => {

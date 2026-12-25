@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useToast } from '../../ui/DialogProvider.jsx';
 import { userFetch, BASE_URL } from '../../utils/api.js';
 import { cdnImage } from '../../utils/cloudinaryUrl.js';
+import { buildUpiDeepLink } from '../../utils/upi.js';
 
 const calcDistanceKm = (lat1, lng1, lat2, lng2) => {
   const R = 6371;
@@ -89,15 +90,15 @@ export default function ParchiBillModal({ open, onClose, user }) {
     const shortId = parchi._id.slice(-5).toUpperCase();
     const note = `Zeepzy Parchi #${shortId}`;
     const totalPay = Number(bill.totalAmount || 0) + Number(deliveryFee || 0);
-    const params = new URLSearchParams({
-      pa: bill.shopUpiId,
-      pn: bill.shopName || 'Shop',
-      am: String(totalPay),
-      cu: 'INR',
-      tn: note,
+    const upiUrl = buildUpiDeepLink({
+      upiId: bill.shopUpiId,
+      payeeName: bill.shopName || 'Shop',
+      amount: totalPay,
+      note,
     });
+    if (!upiUrl) { toast('Invalid shop UPI ID.', 'error'); return; }
     // Deep link opens any installed UPI app; if none, the browser falls back.
-    window.location.href = `upi://pay?${params.toString()}`;
+    window.location.href = upiUrl;
   };
 
   const confirmUpiPaid = async (parchi, deliveryOpts = {}) => {
