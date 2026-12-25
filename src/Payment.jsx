@@ -2,7 +2,13 @@ import React, { useRef, useState } from 'react';
 import useScrollToTop from './useScrollToTop';
 import { userFetch } from './utils/api';
 import { trackEvent } from './utils/analyticsEngine.js';
-import { buildUpiDeepLink } from './utils/upi.js';
+import {
+  buildUpiDeepLink,
+  ANDROID_UPI_APPS,
+  isAndroidDevice,
+  buildAndroidAppIntentUrl,
+  copyToClipboard,
+} from './utils/upi.js';
 import { saveCheckoutDraft, clearCheckoutDraft, validateUpiRefClient } from './utils/checkoutRecovery.js';
 
 // Payment flow (post-Razorpay refactor):
@@ -40,6 +46,9 @@ export default function Payment({
   );
   const [upiTxnId, setUpiTxnId] = useState(() => initialDraft?.upiTransactionId || '');
   const [utrError, setUtrError] = useState('');
+  const [showQr, setShowQr] = useState(false);
+  const [copiedFeedback, setCopiedFeedback] = useState('');
+  const isAndroid = React.useMemo(() => isAndroidDevice(), []);
   // Single-submit guard — set synchronously the moment the button is tapped so
   // a rapid double-tap can't fire two order POSTs. The previous status-string
   // check read stale state and let double orders slip through.
@@ -216,6 +225,7 @@ export default function Payment({
   const handleEnterUpiPayStep = () => {
     if (!shopHasUpi) return;
     setUtrError('');
+    setCopiedFeedback('');
     setUpiStep('pay');
     saveCheckoutDraft({
       step: 'payment',
@@ -225,16 +235,47 @@ export default function Payment({
     });
   };
 
-  const handleOpenUpiApp = () => {
-    if (!upiLink) return;
+  const handleCopyManualUpi = async () => {
+    const copied = await copyToClipboard(shopUpiId);
     saveCheckoutDraft({
       step: 'payment',
       paymentMethod: 'UPI',
       upiStep: 'pay',
       upiTransactionId: upiTxnId,
     });
-    setUpiStep('pay');
-    window.location.href = upiLink;
+    if (copied) {
+      const msg = `✅ UPI ID copied! Open your payment app & send ₹${safeFinalBill.toFixed(2)}`;
+      setCopiedFeedback(msg);
+      setStatus(msg);
+      setTimeout(() => setStatus(''), 3200);
+    } else {
+      setStatus('❌ Could not copy — long-press the UPI ID to copy manually');
+      setTimeout(() => setStatus(''), 3000);
+    }
+  };
+
+  const handleCopyAndOpenApp = async (app) => {
+    if (!shopHasUpi) return;
+    const copied = await copyToClipboard(shopUpiId);
+    saveCheckoutDraft({
+      step: 'payment',
+      paymentMethod: 'UPI',
+      upiStep: 'pay',
+      upiTransactionId: upiTxnId,
+    });
+    const msg = copied
+      ? `✅ UPI ID copied! Paste in ${app.label}, send ₹${safeFinalBill.toFixed(2)} & return with UTR`
+      : `Opening ${app.label} — send ₹${safeFinalBill.toFixed(2)} to ${shopUpiId} & return with UTR`;
+    setCopiedFeedback(msg);
+    setStatus(msg);
+    setTimeout(() => setStatus(''), 4000);
+
+    const intentUrl = buildAndroidAppIntentUrl(app.pkg, window.location.href);
+    if (intentUrl) {
+      setTimeout(() => {
+        window.location.href = intentUrl;
+      }, 120);
+    }
   };
 
   const handleConfirmUpiPaid = async () => {
@@ -279,23 +320,14 @@ export default function Payment({
     }
   };
 
-  const handleCopyUpi = async () => {
-    try {
-      await navigator.clipboard.writeText(shopUpiId);
-      setStatus('📋 Shop UPI ID copied');
-      setTimeout(() => setStatus(''), 2000);
-    } catch {
-      setStatus('❌ Could not copy — long-press to copy manually');
-      setTimeout(() => setStatus(''), 3000);
-    }
-  };
+  const handleCopyUpi = handleCopyManualUpi;
 
   const handleCopyAmount = async () => {
-    try {
-      await navigator.clipboard.writeText(safeFinalBill.toFixed(2));
+    const copied = await copyToClipboard(safeFinalBill.toFixed(2));
+    if (copied) {
       setStatus(`📋 Amount ₹${safeFinalBill.toFixed(2)} copied`);
       setTimeout(() => setStatus(''), 2000);
-    } catch {
+    } else {
       setStatus('❌ Could not copy amount');
       setTimeout(() => setStatus(''), 2500);
     }
@@ -416,64 +448,160 @@ export default function Payment({
             )}
 
             <div>
-              <h3 style={{ fontSize: '1.08rem', fontWeight: '900', color: '#111827', margin: '0 0 4px' }}>
+              <h3 style={{ fontSize: '1.06rem', fontWeight: '900', color: '#111827', margin: '0 0 4px' }}>
                 Step 1: Pay ₹{safeFinalBill.toFixed(2)} to {targetShop?.name || 'the shop'}
               </h3>
-              <p style={{ fontSize: '0.83rem', color: '#475569', margin: 0, lineHeight: 1.4 }}>
-                Copy the UPI ID or scan the QR in GPay / PhonePe / Paytm / BHIM. Your progress stays saved while you switch apps.
+              <p style={{ fontSize: '0.82rem', color: '#475569', margin: 0, lineHeight: 1.4 }}>
+                Copy the shop UPI ID and send <strong>₹{safeFinalBill.toFixed(2)}</strong> using your payment app. Your order details stay saved when you return.
               </p>
             </div>
 
-            {upiQrUrl && (
+            {/* Compact Shop UPI ID + Amount strip */}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px', alignItems: 'center', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', padding: '10px 12px', borderRadius: '10px' }}>
+                <div style={{ overflow: 'hidden' }}>
+                  <div style={{ fontSize: '0.66rem', color: '#64748b', fontWeight: 800, textTransform: 'uppercase' }}>Shop UPI ID</div>
+                  <div style={{ fontSize: '0.96rem', color: '#0f172a', fontWeight: 900, marginTop: '1px', overflow: 'hidden', textOverflow: 'ellipsis' }}>{shopUpiId}</div>
+                </div>
+                <button type="button" onClick={handleCopyUpi} style={{ background: 'white', border: '1px solid #cbd5e1', color: '#0f172a', fontWeight: 800, padding: '8px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}>
+                  📋 Copy UPI
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '9px 12px', borderRadius: '10px' }}>
+                <div>
+                  <span style={{ fontSize: '0.72rem', color: '#15803d', fontWeight: 800, marginRight: '6px' }}>AMOUNT TO SEND:</span>
+                  <span style={{ fontSize: '1.05rem', color: '#166534', fontWeight: 900 }}>₹{safeFinalBill.toFixed(2)}</span>
+                </div>
+                <button type="button" onClick={handleCopyAmount} style={{ background: 'white', border: '1px solid #86efac', color: '#166534', fontWeight: 800, padding: '6px 10px', borderRadius: '8px', fontSize: '0.76rem', cursor: 'pointer' }}>
+                  📋 Copy ₹
+                </button>
+              </div>
+            </div>
+
+            {copiedFeedback && (
               <div style={{
-                display: 'flex',
-                flexDirection: 'column',
-                alignItems: 'center',
-                padding: '14px',
-                borderRadius: '12px',
-                backgroundColor: '#f8fafc',
-                border: '1px solid #e2e8f0',
+                backgroundColor: '#dcfce7',
+                border: '1.5px solid #22c55e',
+                color: '#14532d',
+                padding: '10px 12px',
+                borderRadius: '10px',
+                fontSize: '0.82rem',
+                fontWeight: 800,
+                lineHeight: 1.4,
               }}>
-                <img
-                  src={upiQrUrl}
-                  alt={`UPI QR for ${shopUpiId}`}
-                  width={185}
-                  height={185}
-                  style={{ borderRadius: '10px', backgroundColor: '#fff', padding: '6px', border: '1px solid #e2e8f0' }}
-                />
-                <div style={{ fontSize: '0.74rem', color: '#475569', fontWeight: 700, marginTop: '8px', textAlign: 'center' }}>
-                  Scan QR or screenshot it & use <strong>"Scan from Gallery"</strong> inside GPay / PhonePe
+                {copiedFeedback}
+              </div>
+            )}
+
+            {/* Android Per-App Clean Shortcuts (opens chosen app home screen, no unsigned upi://pay link) */}
+            {isAndroid && (
+              <div>
+                <div style={{ fontSize: '0.76rem', fontWeight: 800, color: '#334155', marginBottom: '7px' }}>
+                  Quick Copy UPI ID &amp; Open App:
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '8px' }}>
+                  {ANDROID_UPI_APPS.map((app) => (
+                    <button
+                      key={app.id}
+                      type="button"
+                      onClick={() => handleCopyAndOpenApp(app)}
+                      style={{
+                        padding: '10px 6px',
+                        borderRadius: '10px',
+                        border: `1.5px solid ${app.border}`,
+                        backgroundColor: app.bg,
+                        color: app.accent,
+                        fontWeight: 900,
+                        fontSize: '0.82rem',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        gap: '2px',
+                      }}
+                    >
+                      <span>{app.shortLabel} ↗</span>
+                      <span style={{ fontSize: '0.66rem', fontWeight: 700, opacity: 0.85 }}>Copy &amp; Open</span>
+                    </button>
+                  ))}
                 </div>
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr auto', gap: '8px', alignItems: 'center', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', padding: '11px 13px', borderRadius: '10px' }}>
-              <div style={{ overflow: 'hidden' }}>
-                <div style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 800, textTransform: 'uppercase' }}>Shop UPI ID</div>
-                <div style={{ fontSize: '0.96rem', color: '#0f172a', fontWeight: 900, marginTop: '2px', overflow: 'hidden', textOverflow: 'ellipsis' }}>{shopUpiId}</div>
+            {/* Manual Copy & Pay Option (for BHIM / Amazon Pay / Cred / Bank Apps / iPhone / Desktop) */}
+            <div style={{
+              backgroundColor: '#f8fafc',
+              border: '1px solid #cbd5e1',
+              borderRadius: '10px',
+              padding: '11px 12px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}>
+              <div style={{ fontSize: '0.78rem', color: '#334155', lineHeight: 1.4 }}>
+                <strong>{isAndroid ? 'Using BHIM, Cred, Amazon Pay, Bank App, or none of these?' : 'Pay using your UPI app:'}</strong>{' '}
+                First copy the Shop UPI ID, open your payment app yourself, send <strong>₹{safeFinalBill.toFixed(2)}</strong>, then return here to enter the UTR.
               </div>
-              <button type="button" onClick={handleCopyUpi} style={{ background: 'white', border: '1px solid #cbd5e1', color: '#0f172a', fontWeight: 800, padding: '8px 12px', borderRadius: '8px', fontSize: '0.8rem', cursor: 'pointer' }}>
-                📋 Copy UPI
+              <button
+                type="button"
+                onClick={handleCopyManualUpi}
+                style={{
+                  width: '100%',
+                  padding: '11px',
+                  backgroundColor: copiedFeedback ? '#15803d' : '#0f172a',
+                  color: 'white',
+                  border: 'none',
+                  borderRadius: '9px',
+                  fontWeight: 800,
+                  fontSize: '0.88rem',
+                  cursor: 'pointer',
+                }}
+              >
+                {copiedFeedback ? '✅ UPI ID Copied — Open Your Payment App' : '📋 Copy UPI ID & Pay Manually'}
               </button>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '10px 13px', borderRadius: '10px' }}>
-              <div>
-                <div style={{ fontSize: '0.68rem', color: '#15803d', fontWeight: 800, textTransform: 'uppercase' }}>Exact Amount to Pay</div>
-                <div style={{ fontSize: '1.05rem', color: '#166534', fontWeight: 900 }}>₹{safeFinalBill.toFixed(2)}</div>
+            {/* Collapsible Dynamic QR Code (collapsed by default to keep screen compact) */}
+            {upiQrUrl && (
+              <div style={{ border: '1px solid #e2e8f0', borderRadius: '10px', overflow: 'hidden', backgroundColor: '#f8fafc' }}>
+                <button
+                  type="button"
+                  onClick={() => setShowQr((prev) => !prev)}
+                  aria-expanded={showQr}
+                  style={{
+                    width: '100%',
+                    padding: '10px 12px',
+                    background: 'transparent',
+                    border: 'none',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    fontSize: '0.82rem',
+                    fontWeight: 800,
+                    color: '#1e293b',
+                    cursor: 'pointer',
+                  }}
+                >
+                  <span>📷 {showQr ? 'Hide Payment QR Code' : `Show Payment QR Code (Auto-fills ₹${safeFinalBill.toFixed(2)})`}</span>
+                  <span>{showQr ? '▲' : '▼'}</span>
+                </button>
+                {showQr && (
+                  <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '4px 12px 14px' }}>
+                    <img
+                      src={upiQrUrl}
+                      alt={`UPI QR for ${shopUpiId}`}
+                      width={185}
+                      height={185}
+                      style={{ borderRadius: '10px', backgroundColor: '#fff', padding: '6px', border: '1px solid #e2e8f0' }}
+                    />
+                    <div style={{ fontSize: '0.74rem', color: '#475569', fontWeight: 700, marginTop: '8px', textAlign: 'center' }}>
+                      Scan from another phone or screenshot &amp; use <strong>"Scan from Gallery"</strong> inside GPay / PhonePe
+                    </div>
+                  </div>
+                )}
               </div>
-              <button type="button" onClick={handleCopyAmount} style={{ background: 'white', border: '1px solid #86efac', color: '#166534', fontWeight: 800, padding: '7px 11px', borderRadius: '8px', fontSize: '0.78rem', cursor: 'pointer' }}>
-                📋 Copy Amount
-              </button>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleOpenUpiApp}
-              style={{ width: '100%', padding: '12px', backgroundColor: '#0f172a', color: 'white', border: 'none', borderRadius: '10px', fontWeight: 800, fontSize: '0.92rem', cursor: 'pointer' }}
-            >
-              📱 Open UPI App (BHIM / Paytm / Other)
-            </button>
+            )}
 
             {/* Step 2: Transaction ID / UTR Entry */}
             <div style={{ borderTop: '1.5px dashed #e2e8f0', paddingTop: '14px' }}>

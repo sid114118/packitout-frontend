@@ -25,3 +25,77 @@ export const buildUpiDeepLink = ({ upiId, payeeName, amount, note } = {}) => {
 
   return `upi://pay?${parts.join('&')}`;
 };
+
+export const ANDROID_UPI_APPS = [
+  {
+    id: 'gpay',
+    label: 'Google Pay',
+    shortLabel: 'GPay',
+    pkg: 'com.google.android.apps.nbu.paisa.user',
+    accent: '#1d4ed8',
+    bg: '#eff6ff',
+    border: '#bfdbfe',
+  },
+  {
+    id: 'phonepe',
+    label: 'PhonePe',
+    shortLabel: 'PhonePe',
+    pkg: 'com.phonepe.app',
+    accent: '#6d28d9',
+    bg: '#f5f3ff',
+    border: '#ddd6fe',
+  },
+  {
+    id: 'paytm',
+    label: 'Paytm',
+    shortLabel: 'Paytm',
+    pkg: 'net.one97.paytm',
+    accent: '#0369a1',
+    bg: '#f0f9ff',
+    border: '#bae6fd',
+  },
+];
+
+export const isAndroidDevice = () => {
+  if (typeof navigator === 'undefined') return false;
+  return /android/i.test(navigator.userAgent || '');
+};
+
+/**
+ * Opens an Android UPI app home screen cleanly by package name (without passing
+ * an unsigned `upi://pay?pa=...&am=...` intent), falling back to the checkout URL
+ * if that specific app is not installed.
+ */
+export const buildAndroidAppIntentUrl = (packageName, fallbackUrl = '') => {
+  if (!packageName) return '';
+  const fallbackPart = fallbackUrl
+    ? `S.browser_fallback_url=${encodeURIComponent(fallbackUrl)};`
+    : '';
+  return `intent://#Intent;package=${packageName};${fallbackPart}end`;
+};
+
+export const copyToClipboard = async (text) => {
+  const val = String(text || '');
+  if (!val) return false;
+  try {
+    if (navigator?.clipboard?.writeText) {
+      await navigator.clipboard.writeText(val);
+      return true;
+    }
+  } catch { /* fall through to textarea copy */ }
+
+  try {
+    const el = document.createElement('textarea');
+    el.value = val;
+    el.setAttribute('readonly', '');
+    el.style.position = 'fixed';
+    el.style.left = '-9999px';
+    document.body.appendChild(el);
+    el.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(el);
+    return ok;
+  } catch {
+    return false;
+  }
+};
