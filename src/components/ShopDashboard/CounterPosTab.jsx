@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { shopFetch } from '../../utils/api.js';
-import { cdnImage } from '../../utils/cloudinaryUrl.js';
+import { cdnImage, handleImageError } from '../../utils/cloudinaryUrl.js';
+import CameraBarcodeModal from './CameraBarcodeModal.jsx';
 import { useToast } from '../../ui/DialogProvider.jsx';
 import { useCoinConfig, calcCoinRedemption, calcPosEarnPreview } from '../../ui/CoinConfigProvider.jsx';
 import {
@@ -84,6 +85,8 @@ export default function CounterPosTab({
 
   // --- HARDWARE & MODAL CONTROLS ---
   const [scannerListening, setScannerListening] = useState(true);
+  const [isCameraOpen, setIsCameraOpen] = useState(false);
+  const [isProductSectionMinimized, setIsProductSectionMinimized] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [lastScannedCode, setLastScannedCode] = useState('');
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
@@ -235,7 +238,7 @@ export default function CounterPosTab({
   };
 
   // --- BARCODE SCANNER LOGIC ---
-  const handleBarcodeLookup = (rawCode) => {
+  const handleBarcodeLookup = async (rawCode) => {
     const clean = String(rawCode || '').trim();
     if (!clean) return;
     setLastScannedCode(clean);
@@ -285,7 +288,58 @@ export default function CounterPosTab({
       return;
     }
 
-    // 3. Unrecognized Barcode -> focus custom item
+    // 3. Full-DB Barcode Lookup Fallback (catches items beyond initial 150 master catalog slice)
+    if (shopData?.canUseBarcodeScanner && shopData?._id) {
+      try {
+        const res = await shopFetch(
+          shopData,
+          `/shops/${shopData._id}/barcode-lookup?code=${encodeURIComponent(clean)}`
+        );
+        if (res.ok) {
+          const data = await res.json().catch(() => null);
+          if (data?.status === 'in_shop' && data.invItem?.product) {
+            playPosBeep(true);
+            addInventoryItemToBill(data.invItem);
+            toast(`⚡ Added: ${data.invItem.product.name} (₹${data.invItem.sellingPrice || data.invItem.product.mrp})`);
+            return;
+          }
+          if (data?.status === 'in_catalog' && data.masterItem?._id) {
+            const m = data.masterItem;
+            const pid = String(m._id);
+            const unitMrp = Number(m.mrp || 0);
+            playPosBeep(true);
+            setBillItems(prev => {
+              const exists = prev.find(i => i.productId === pid);
+              if (exists) {
+                return prev.map(i => (i.productId === pid ? { ...i, qty: i.qty + 1 } : i));
+              }
+              return [
+                ...prev,
+                {
+                  rowId: `${pid}_${Date.now()}`,
+                  productId: pid,
+                  isCustomItem: false,
+                  name: m.name,
+                  brand: m.brand || '',
+                  qnty: m.qnty || '',
+                  image: m.image || '',
+                  emoji: m.emoji || '🛒',
+                  mrp: unitMrp,
+                  price: unitMrp,
+                  qty: 1,
+                },
+              ];
+            });
+            toast(`📦 Catalog Item Added: ${m.name} (MRP ₹${unitMrp})`);
+            return;
+          }
+        }
+      } catch {
+        /* ignore network errors and fall back to custom item */
+      }
+    }
+
+    // 4. Unrecognized Barcode -> focus custom item
     playPosBeep(false);
     setCustomName(`Scanned Item (${clean})`);
     toast(`🆕 Unlinked Barcode ${clean} — Enter price to add to bill!`, 'info');
@@ -300,8 +354,11 @@ export default function CounterPosTab({
       // F2: Focus Search / Barcode input
       if (e.key === 'F2') {
         e.preventDefault();
-        searchInputRef.current?.focus();
-        searchInputRef.current?.select();
+        setIsProductSectionMinimized(false);
+        setTimeout(() => {
+          searchInputRef.current?.focus();
+          searchInputRef.current?.select();
+        }, 20);
         return;
       }
 
@@ -330,6 +387,10 @@ export default function CounterPosTab({
 
       // Escape: Close modals or clear search
       if (e.key === 'Escape') {
+        if (isCameraOpen) {
+          setIsCameraOpen(false);
+          return;
+        }
         if (quickSettleTarget) {
           setQuickSettleTarget(null);
           return;
@@ -386,7 +447,7 @@ export default function CounterPosTab({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [posEnabled, scannerListening, validInventory, masterCatalog, printingOrder, showFullscreenUpi, showShortcutsModal, searchQuery]);
+  }, [posEnabled, scannerListening, validInventory, masterCatalog, isCameraOpen, printingOrder, showFullscreenUpi, showShortcutsModal, searchQuery]);
 
   const refreshCustomerLookup = async (cleanPhone) => {
     if (!/^[6-9]\d{9}$/.test(cleanPhone) || !posEnabled || !shopData?._id) return;
@@ -1154,186 +1215,205 @@ export default function CounterPosTab({
       })()}
 
       {/* ⚡ 2. MAIN POS WORKSPACE: 2-COLUMN SPLIT */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))',
-        gap: '16px',
-        alignItems: 'start',
-      }}>
+      <div className={`pos-workspace-grid${isProductSectionMinimized ? ' pos-grid-minimized' : ''}`}>
 
         {/* ================= LEFT PANE: PRODUCT SEARCH & LOOSE KIRANA ================= */}
-        <div style={{ background: '#ffffff', borderRadius: '18px', padding: '16px', border: '1px solid #e2e8f0', boxShadow: '0 4px 16px rgba(0,0,0,0.04)' }}>
+        <div style={{ background: '#ffffff', borderRadius: '18px', padding: '16px', border: '1px solid #e2e8f0', boxShadow: '0 4px 16px rgba(0,0,0,0.04)', minWidth: 0 }}>
 
-          {/* Search Header & F2 indicator */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+          {/* Search Header, Minimize Toggle & F2 indicator */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: isProductSectionMinimized ? '10px' : '8px' }}>
             <h3 style={{ margin: 0, fontSize: '1rem', color: '#0f172a', fontWeight: 900, display: 'flex', alignItems: 'center', gap: '6px' }}>
               🔍 1. Scan Barcode or Search Item
             </h3>
-            <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 700 }}>
-              Press <kbd style={{ background: '#f1f5f9', padding: '2px 6px', borderRadius: '4px', border: '1px solid #cbd5e1', fontWeight: 900 }}>F2</kbd>
-            </span>
-          </div>
-
-          {/* Barcode / Search Box */}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const q = searchQuery.trim();
-              if (!q) return;
-              if (/^\d{6,14}$/.test(q)) {
-                handleBarcodeLookup(q);
-                setSearchQuery('');
-                return;
-              }
-              if (searchResults.length > 0) {
-                addInventoryItemToBill(searchResults[0]);
-                playPosBeep(true);
-                toast(`⚡ Added: ${searchResults[0].product.name}`);
-                setSearchQuery('');
-              }
-            }}
-            style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}
-          >
-            <input
-              ref={searchInputRef}
-              type="text"
-              placeholder="Type name, brand, or scan barcode (Press Enter to add)…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              style={{
-                flex: 1,
-                padding: '11px 14px',
-                borderRadius: '12px',
-                border: '2px solid #cbd5e1',
-                fontSize: '0.92rem',
-                fontWeight: 600,
-                outline: 'none',
-                boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.03)',
-              }}
-            />
-            {searchQuery && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 700 }}>
+                Press <kbd style={{ background: '#f1f5f9', padding: '2px 6px', borderRadius: '4px', border: '1px solid #cbd5e1', fontWeight: 900 }}>F2</kbd>
+              </span>
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
-                style={{ padding: '0 12px', borderRadius: '12px', border: '1px solid #cbd5e1', background: '#f8fafc', cursor: 'pointer', fontWeight: 800 }}
+                onClick={() => setIsProductSectionMinimized(v => !v)}
+                aria-expanded={!isProductSectionMinimized}
+                style={{
+                  padding: '4px 10px',
+                  borderRadius: '8px',
+                  border: '1px solid #cbd5e1',
+                  background: isProductSectionMinimized ? '#eff6ff' : '#f8fafc',
+                  color: isProductSectionMinimized ? '#1d4ed8' : '#334155',
+                  fontSize: '0.74rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
               >
-                ✕
+                {isProductSectionMinimized ? '➕ Show Products' : '➖ Minimize'}
               </button>
-            )}
-          </form>
-
-          {/* Category Filter Pills */}
-          {availableCategories.length > 2 && (
-            <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '6px', marginBottom: '10px' }}>
-              {availableCategories.map(cat => {
-                const active = selectedCategory === cat;
-                return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat)}
-                    style={{
-                      padding: '4px 10px',
-                      borderRadius: '999px',
-                      border: active ? '1.5px solid #2563eb' : '1px solid #e2e8f0',
-                      background: active ? '#eff6ff' : '#ffffff',
-                      color: active ? '#1d4ed8' : '#475569',
-                      fontSize: '0.72rem',
-                      fontWeight: 800,
-                      cursor: 'pointer',
-                      whiteSpace: 'nowrap',
-                    }}
-                  >
-                    {cat === 'ALL' ? '📦 All Items' : cat}
-                  </button>
-                );
-              })}
             </div>
-          )}
+          </div>
 
-          {/* Fast Tap Product Grid */}
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fill, minmax(135px, 1fr))',
-            gap: '8px',
-            maxHeight: '280px',
-            overflowY: 'auto',
-            paddingRight: '4px',
-            marginBottom: '14px',
-          }}>
-            {searchResults.map((inv) => {
-              const p = inv.product;
-              const price = Number(inv.sellingPrice || p.mrp || 0);
-              const mrp = Number(p.mrp || price);
-              const inBill = billItems.find(b => b.productId === String(p._id) && !b.isCustomItem);
-              return (
-                <button
-                  key={p._id}
-                  type="button"
-                  onClick={() => {
-                    addInventoryItemToBill(inv);
+          {!isProductSectionMinimized && (
+            <>
+              {/* Barcode / Search Box */}
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const q = searchQuery.trim();
+                  if (!q) return;
+                  if (/^\d{6,14}$/.test(q)) {
+                    handleBarcodeLookup(q);
+                    setSearchQuery('');
+                    return;
+                  }
+                  if (searchResults.length > 0) {
+                    addInventoryItemToBill(searchResults[0]);
                     playPosBeep(true);
-                  }}
+                    toast(`⚡ Added: ${searchResults[0].product.name}`);
+                    setSearchQuery('');
+                  }
+                }}
+                style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}
+              >
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  placeholder="Type name, brand, or scan barcode (Press Enter to add)…"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
                   style={{
-                    display: 'flex',
-                    flexDirection: 'column',
-                    justifyContent: 'space-between',
-                    textAlign: 'left',
-                    padding: '9px',
+                    flex: 1,
+                    minWidth: 0,
+                    padding: '11px 14px',
                     borderRadius: '12px',
-                    border: inBill ? '2px solid #16a34a' : '1px solid #e2e8f0',
-                    background: inBill ? '#f0fdf4' : '#f8fafc',
-                    cursor: 'pointer',
-                    position: 'relative',
-                    transition: 'all 0.15s ease',
+                    border: '2px solid #cbd5e1',
+                    fontSize: '0.92rem',
+                    fontWeight: 600,
+                    outline: 'none',
+                    boxShadow: 'inset 0 1px 3px rgba(0,0,0,0.03)',
                   }}
-                >
-                  {inBill && (
-                    <span style={{
-                      position: 'absolute',
-                      top: '5px',
-                      right: '5px',
-                      background: '#16a34a',
-                      color: '#fff',
-                      fontSize: '0.68rem',
-                      fontWeight: 900,
-                      padding: '2px 6px',
-                      borderRadius: '999px',
-                      boxShadow: '0 2px 4px rgba(22, 163, 74, 0.3)',
-                    }}>
-                      ×{inBill.qty}
-                    </span>
-                  )}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-                    {p.image ? (
-                      <img src={cdnImage(p.image, 60)} alt={p.name} style={{ width: '32px', height: '32px', borderRadius: '6px', objectFit: 'cover', flexShrink: 0 }} />
-                    ) : (
-                      <span style={{ fontSize: '1.25rem' }}>{p.emoji || '🛒'}</span>
-                    )}
-                    <div style={{ fontSize: '0.77rem', fontWeight: 800, color: '#0f172a', lineHeight: 1.2, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
-                      {p.name}
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', fontSize: '0.74rem' }}>
-                    <span style={{ color: '#64748b' }}>{p.qnty || '1 unit'}</span>
-                    <span style={{ fontWeight: 900, color: '#15803d', fontSize: '0.86rem' }}>
-                      ₹{price}
-                      {mrp > price && (
-                        <span style={{ color: '#94a3b8', textDecoration: 'line-through', fontSize: '0.66rem', marginLeft: '3px' }}>
-                          ₹{mrp}
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    style={{ padding: '0 12px', borderRadius: '12px', border: '1px solid #cbd5e1', background: '#f8fafc', cursor: 'pointer', fontWeight: 800 }}
+                  >
+                    ✕
+                  </button>
+                )}
+              </form>
+
+              {/* Category Filter Pills */}
+              {availableCategories.length > 2 && (
+                <div style={{ display: 'flex', gap: '6px', overflowX: 'auto', paddingBottom: '6px', marginBottom: '10px' }}>
+                  {availableCategories.map(cat => {
+                    const active = selectedCategory === cat;
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        onClick={() => setSelectedCategory(cat)}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '999px',
+                          border: active ? '1.5px solid #2563eb' : '1px solid #e2e8f0',
+                          background: active ? '#eff6ff' : '#ffffff',
+                          color: active ? '#1d4ed8' : '#475569',
+                          fontSize: '0.72rem',
+                          fontWeight: 800,
+                          cursor: 'pointer',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {cat === 'ALL' ? '📦 All Items' : cat}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Fast Tap Product Grid */}
+              <div className="pos-product-grid" style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))',
+                gap: '8px',
+                maxHeight: '320px',
+                overflowY: 'auto',
+                paddingRight: '4px',
+                marginBottom: '14px',
+              }}>
+                {searchResults.map((inv) => {
+                  const p = inv.product;
+                  const price = Number(inv.sellingPrice || p.mrp || 0);
+                  const mrp = Number(p.mrp || price);
+                  const inBill = billItems.find(b => b.productId === String(p._id) && !b.isCustomItem);
+                  return (
+                    <button
+                      key={p._id}
+                      type="button"
+                      onClick={() => {
+                        addInventoryItemToBill(inv);
+                        playPosBeep(true);
+                      }}
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        textAlign: 'left',
+                        padding: '9px',
+                        borderRadius: '12px',
+                        border: inBill ? '2px solid #16a34a' : '1px solid #e2e8f0',
+                        background: inBill ? '#f0fdf4' : '#f8fafc',
+                        cursor: 'pointer',
+                        position: 'relative',
+                        transition: 'all 0.15s ease',
+                      }}
+                    >
+                      {inBill && (
+                        <span style={{
+                          position: 'absolute',
+                          top: '5px',
+                          right: '5px',
+                          background: '#16a34a',
+                          color: '#fff',
+                          fontSize: '0.68rem',
+                          fontWeight: 900,
+                          padding: '2px 6px',
+                          borderRadius: '999px',
+                          boxShadow: '0 2px 4px rgba(22, 163, 74, 0.3)',
+                        }}>
+                          ×{inBill.qty}
                         </span>
                       )}
-                    </span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
+                        {p.image ? (
+                          <img src={cdnImage(p.image, 60)} onError={handleImageError} alt={p.name} style={{ width: '32px', height: '32px', borderRadius: '6px', objectFit: 'cover', flexShrink: 0 }} />
+                        ) : (
+                          <span style={{ fontSize: '1.25rem' }}>{p.emoji || '🛒'}</span>
+                        )}
+                        <div style={{ fontSize: '0.77rem', fontWeight: 800, color: '#0f172a', lineHeight: 1.2, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                          {p.name}
+                        </div>
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', fontSize: '0.74rem' }}>
+                        <span style={{ color: '#64748b' }}>{p.qnty || '1 unit'}</span>
+                        <span style={{ fontWeight: 900, color: '#15803d', fontSize: '0.86rem' }}>
+                          ₹{price}
+                          {mrp > price && (
+                            <span style={{ color: '#94a3b8', textDecoration: 'line-through', fontSize: '0.66rem', marginLeft: '3px' }}>
+                              ₹{mrp}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+                {searchResults.length === 0 && (
+                  <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '20px', color: '#64748b', fontSize: '0.84rem' }}>
+                    No items found. Use the Loose Item box below to add any unbarcoded item!
                   </div>
-                </button>
-              );
-            })}
-            {searchResults.length === 0 && (
-              <div style={{ gridColumn: '1 / -1', textAlign: 'center', padding: '20px', color: '#64748b', fontSize: '0.84rem' }}>
-                No items found. Use the Loose Item box below to add any unbarcoded item!
+                )}
               </div>
-            )}
-          </div>
+            </>
+          )}
 
           {/* 🌾 LOOSE / UNBARCODED KIRANA ITEM QUICK-ADD */}
           <div style={{ background: '#fffbeb', border: '1.5px solid #fde68a', borderRadius: '14px', padding: '12px' }}>
@@ -1467,24 +1547,46 @@ export default function CounterPosTab({
         </div>
 
         {/* ================= RIGHT PANE: LIVE BILL & CHECKOUT ================= */}
-        <div style={{ background: '#ffffff', borderRadius: '18px', padding: '16px', border: '2px solid #0f172a', boxShadow: '0 8px 30px rgba(15,23,42,0.08)' }}>
+        <div style={{ background: '#ffffff', borderRadius: '18px', padding: '16px', border: '2px solid #0f172a', boxShadow: '0 8px 30px rgba(15,23,42,0.08)', minWidth: 0 }}>
 
           {/* Header */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #e2e8f0', paddingBottom: '10px', marginBottom: '10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', borderBottom: '1px solid #e2e8f0', paddingBottom: '10px', marginBottom: '10px' }}>
             <div>
               <h3 style={{ margin: 0, fontSize: '1.05rem', color: '#0f172a', fontWeight: 900 }}>
                 🧾 Live Counter Bill ({billItems.length} items • {totals.totalUnits} units)
               </h3>
             </div>
-            {billItems.length > 0 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
               <button
                 type="button"
-                onClick={() => setBillItems([])}
-                style={{ background: '#fee2e2', color: '#b91c1c', border: 'none', padding: '5px 10px', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer' }}
+                onClick={() => setIsCameraOpen(true)}
+                title="Scan barcode with Camera"
+                style={{
+                  background: '#eff6ff',
+                  color: '#1d4ed8',
+                  border: '1.5px solid #3b82f6',
+                  padding: '6px 11px',
+                  borderRadius: '8px',
+                  fontSize: '0.76rem',
+                  fontWeight: 900,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                }}
               >
-                🗑️ Clear
+                📷 Camera Scan
               </button>
-            )}
+              {billItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBillItems([])}
+                  style={{ background: '#fee2e2', color: '#b91c1c', border: 'none', padding: '6px 10px', borderRadius: '8px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer' }}
+                >
+                  🗑️ Clear
+                </button>
+              )}
+            </div>
           </div>
 
           {/* Line Items List */}
@@ -2858,8 +2960,33 @@ export default function CounterPosTab({
         </div>
       )}
 
-      {/* STRICT THERMAL ROLL PRINT STYLES */}
+      <CameraBarcodeModal
+        open={isCameraOpen}
+        onClose={() => setIsCameraOpen(false)}
+        onDetected={(code) => handleBarcodeLookup(code)}
+      />
+
+      {/* STRICT THERMAL ROLL PRINT STYLES & RESPONSIVE PC WORKSPACE */}
       <style>{`
+        .pos-workspace-grid {
+          display: grid;
+          grid-template-columns: 1fr;
+          gap: 16px;
+          align-items: start;
+        }
+        @media (min-width: 900px) {
+          .pos-workspace-grid {
+            grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+          }
+          .pos-workspace-grid.pos-grid-minimized {
+            grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.35fr);
+          }
+        }
+        @media (min-width: 1280px) {
+          .pos-product-grid {
+            max-height: 360px !important;
+          }
+        }
         @media print {
           body * {
             visibility: hidden !important;

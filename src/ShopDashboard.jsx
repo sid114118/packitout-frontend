@@ -800,7 +800,7 @@ export default function ShopDashboard({ user, onExit }) {
 
       <ShopLocationBanner shopData={shopData} onShopUpdated={updateShopDataSafe} />
 
-      <div style={{ padding: '15px', maxWidth: (activeTab === "pos" || activeTab === "khata" || activeTab === "delivery_team") ? '1140px' : '800px', margin: '0 auto' }}>
+      <div style={{ padding: activeTab === "pos" ? '16px 20px' : '15px', maxWidth: activeTab === "pos" ? '100%' : (activeTab === "khata" || activeTab === "delivery_team") ? '1140px' : '800px', margin: '0 auto', boxSizing: 'border-box' }}>
         {activeTab === "delivery_team" && (
           <DeliveryTeamTab
             shopData={shopData}
