@@ -18,7 +18,7 @@ const formatArrivedAgo = (isoDate) => {
   return `${diffMins}m ago`;
 };
 
-export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, shopData, refreshOrders }) {
+export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, shopData, refreshOrders, alarmState = null }) {
   const toast = useToast();
   const [showPastOrders, setShowPastOrders] = useState(false);
   const [pricingTarget, setPricingTarget] = useState(null); // { orderId, itemIndex, priceInput }
@@ -188,7 +188,8 @@ export default function OrdersTab({ orders, updateOrderStatus, markOrderPaid, sh
   // Stops the instant every pending order gets Accept or Cancel.
   const pendingOrders = activeOrders.filter(o => o.status === 'Pending');
   const pendingCount = pendingOrders.length;
-  const { muted, setMuted, needsUnlock, unlock } = useOrderAlarm(pendingCount > 0);
+  const localAlarm = useOrderAlarm(!alarmState && pendingCount > 0);
+  const { muted, setMuted, needsUnlock, unlock } = alarmState || localAlarm;
 
   const orderCardProps = {
     toast,

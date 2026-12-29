@@ -19,7 +19,7 @@ import KhataTab from './components/ShopDashboard/KhataTab.jsx';
 import DeliveryTeamTab from './components/ShopDashboard/DeliveryTeamTab.jsx';
 import { cdnImage } from './utils/cloudinaryUrl.js';
 import { shopFetch, BASE_URL } from './utils/api.js';
-import { playArrivalBell } from './utils/orderAlarm.js';
+import { playArrivalBell, useOrderAlarm } from './utils/orderAlarm.js';
 import { buildParchiBillWhatsApp, openWhatsAppChat } from './utils/whatsappShare.js';
 
 // ⚡ PERFORMANCE: Cache only lightweight item fields in sessionStorage
@@ -41,6 +41,7 @@ const toSlimInventoryItem = (item) => ({
       : {}),
   },
   sellingPrice: item?.sellingPrice,
+  stockCount: item?.stockCount ?? 0,
   inStock: item?.inStock,
   isFeatured: item?.isFeatured,
   featuredRank: item?.featuredRank,
@@ -141,6 +142,10 @@ export default function ShopDashboard({ user, onExit }) {
   const [khataSummary, setKhataSummary] = useState(null);
   const [khataFocusPhone, setKhataFocusPhone] = useState('');
   const [khataRefreshSignal, setKhataRefreshSignal] = useState(0);
+
+  // 🚨 Global pending-order alarm: keeps ringing across POS, Khata, Inventory, etc.
+  const pendingOnlineOrdersCount = orders.filter(o => o && o.status === 'Pending').length;
+  const orderAlarm = useOrderAlarm(pendingOnlineOrdersCount > 0);
 
   const fetchKhataSummary = async () => {
     try {
@@ -800,6 +805,62 @@ export default function ShopDashboard({ user, onExit }) {
 
       <ShopLocationBanner shopData={shopData} onShopUpdated={updateShopDataSafe} />
 
+      {pendingOnlineOrdersCount > 0 && activeTab !== "orders" && (
+        <div style={{
+          position: 'sticky',
+          top: 74,
+          zIndex: 90,
+          margin: '10px 15px 0',
+          background: 'linear-gradient(90deg, #ef4444, #dc2626)',
+          color: '#fff',
+          padding: '10px 16px',
+          borderRadius: '12px',
+          boxShadow: '0 8px 24px rgba(239, 68, 68, 0.35)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '10px',
+          flexWrap: 'wrap',
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <span style={{ fontSize: '1.25rem' }}>🚨</span>
+            <div>
+              <div style={{ fontWeight: 900, fontSize: '0.92rem' }}>
+                {pendingOnlineOrdersCount} New Online Order{pendingOnlineOrdersCount > 1 ? 's' : ''} Waiting!
+              </div>
+              <div style={{ fontSize: '0.74rem', opacity: 0.92 }}>
+                Tap View Orders to Accept or Cancel
+              </div>
+            </div>
+          </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            {orderAlarm.needsUnlock && !orderAlarm.muted && (
+              <button
+                type="button"
+                onClick={orderAlarm.unlock}
+                style={{ background: '#fff', color: '#dc2626', border: 'none', padding: '7px 11px', borderRadius: '8px', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+              >
+                🔔 Enable Sound
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => orderAlarm.setMuted(!orderAlarm.muted)}
+              style={{ background: 'rgba(255,255,255,0.2)', color: '#fff', border: '1px solid rgba(255,255,255,0.4)', padding: '7px 11px', borderRadius: '8px', fontWeight: 700, fontSize: '0.78rem', cursor: 'pointer' }}
+            >
+              {orderAlarm.muted ? '🔈 Unmute' : '🔇 Mute'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("orders")}
+              style={{ background: '#0f172a', color: '#fff', border: 'none', padding: '7px 13px', borderRadius: '8px', fontWeight: 900, fontSize: '0.8rem', cursor: 'pointer' }}
+            >
+              📦 View Orders ›
+            </button>
+          </div>
+        </div>
+      )}
+
       <div style={{ padding: activeTab === "pos" ? '16px 20px' : '15px', maxWidth: activeTab === "pos" ? '100%' : (activeTab === "khata" || activeTab === "delivery_team") ? '1140px' : '800px', margin: '0 auto', boxSizing: 'border-box' }}>
         {activeTab === "delivery_team" && (
           <DeliveryTeamTab
@@ -823,8 +884,26 @@ export default function ShopDashboard({ user, onExit }) {
               fetchOrders();
               setKhataRefreshSignal(s => s + 1);
             }}
-            onBillCreated={(updatedShop, createdOrder) => {
-              if (updatedShop) updateShopDataSafe(updatedShop);
+            onBillCreated={(updatedShop, createdOrder, inventoryUpdates) => {
+              if (updatedShop) {
+                updateShopDataSafe(updatedShop);
+              } else if (Array.isArray(inventoryUpdates) && inventoryUpdates.length > 0) {
+                const patchMap = new Map(inventoryUpdates.map(u => [String(u.productId), u]));
+                setShopData(prev => {
+                  const nextInv = (prev?.inventory || []).map(item => {
+                    const pid = String(item?.product?._id || item?.product || '');
+                    const upd = patchMap.get(pid);
+                    if (!upd) return item;
+                    return { ...item, stockCount: upd.stockCount, inStock: upd.inStock };
+                  });
+                  cacheSlimInventory(prev?._id, nextInv);
+                  return {
+                    ...prev,
+                    totalOrdersFulfilled: (Number(prev?.totalOrdersFulfilled) || 0) + 1,
+                    inventory: nextInv,
+                  };
+                });
+              }
               if (createdOrder) setOrders(prev => [createdOrder, ...prev]);
             }}
           />
@@ -840,7 +919,7 @@ export default function ShopDashboard({ user, onExit }) {
             refreshSignal={khataRefreshSignal}
           />
         )}
-        {activeTab === "orders" && <OrdersTab orders={orders} updateOrderStatus={updateOrderStatus} markOrderPaid={markOrderPaid} shopData={shopData} refreshOrders={fetchOrders} />}
+        {activeTab === "orders" && <OrdersTab orders={orders} updateOrderStatus={updateOrderStatus} markOrderPaid={markOrderPaid} shopData={shopData} refreshOrders={fetchOrders} alarmState={orderAlarm} />}
         {activeTab === "parchis" && <ParchiTab parchiRequests={parchiRequests} selectedParchi={selectedParchi} setSelectedParchi={setSelectedParchi} parchiBill={parchiBill} setParchiBill={setParchiBill} handleAddToBill={handleAddToBill} handleSendBill={handleSendBill} shopData={shopData} isInventoryLoading={isInventoryLoading} />}
         {activeTab === "inventory" && (
           <InventoryTab

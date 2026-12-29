@@ -777,7 +777,7 @@ export default function CounterPosTab({
       setKhataPaidVia('CASH');
 
       if (onBillCreated) {
-        onBillCreated(data.shop, createdOrder);
+        onBillCreated(data.shop, createdOrder, data.inventoryUpdates);
       }
       if (onKhataChanged && (paymentMethod === 'KHATA' || data.khataAccount)) {
         onKhataChanged(data.khataAccount);
@@ -1466,20 +1466,17 @@ export default function CounterPosTab({
                   type="button"
                   onClick={() => {
                     setCustomQty(w.factor);
-                    setCustomQnty(w.tag);
+                    setCustomQnty('1 kg');
                     if (customRatePerKg) {
-                      const rate = Number(customRatePerKg);
-                      if (rate > 0) {
-                        setCustomPrice(String(Math.round(rate * w.factor * 100) / 100));
-                      }
+                      setCustomPrice(String(customRatePerKg));
                     }
                   }}
                   style={{
                     padding: '3px 8px',
                     borderRadius: '6px',
                     border: '1px solid #d97706',
-                    background: customQty === w.factor ? '#d97706' : '#fff',
-                    color: customQty === w.factor ? '#fff' : '#78350f',
+                    background: Number(customQty) === w.factor ? '#d97706' : '#fff',
+                    color: Number(customQty) === w.factor ? '#fff' : '#78350f',
                     fontSize: '0.7rem',
                     fontWeight: 800,
                     cursor: 'pointer',
@@ -1513,7 +1510,7 @@ export default function CounterPosTab({
                 placeholder="Qty/Kg"
                 value={customQty}
                 onChange={(e) => setCustomQty(e.target.value)}
-                title="Quantity or Weight multiplier"
+                title="Quantity or Weight multiplier (e.g. 0.25 for 250g)"
                 style={{ padding: '8px 6px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.82rem', width: '100%', boxSizing: 'border-box', textAlign: 'center' }}
               />
               <input
@@ -1521,9 +1518,13 @@ export default function CounterPosTab({
                 type="number"
                 min="0"
                 step="any"
-                placeholder="₹ Price"
+                placeholder="₹ Rate/unit"
                 value={customPrice}
-                onChange={(e) => setCustomPrice(e.target.value)}
+                onChange={(e) => {
+                  setCustomPrice(e.target.value);
+                  setCustomRatePerKg(e.target.value);
+                }}
+                title="Price per 1 unit or 1 kg"
                 style={{ padding: '8px 8px', borderRadius: '8px', border: '2px solid #f59e0b', fontSize: '0.85rem', fontWeight: 800, width: '100%', boxSizing: 'border-box', textAlign: 'right' }}
               />
               <button
@@ -1540,7 +1541,9 @@ export default function CounterPosTab({
                   whiteSpace: 'nowrap',
                 }}
               >
-                + Add
+                {Number(customPrice) > 0 && Number(customQty) > 0
+                  ? `+ Add ₹${Math.round(Number(customPrice) * Number(customQty) * 100) / 100}`
+                  : '+ Add'}
               </button>
             </form>
           </div>
