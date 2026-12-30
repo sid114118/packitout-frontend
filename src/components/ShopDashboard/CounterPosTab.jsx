@@ -345,6 +345,93 @@ export default function CounterPosTab({
     return matches;
   }, [validInventory, selectedCategory, searchQuery]);
 
+  // --- TOTALS & LOYALTY CALCULATION (must precede hooks/effects referencing totals) ---
+  const totals = useMemo(() => {
+    let mrpTotal = 0;
+    let subtotal = 0;
+    let totalUnits = 0;
+
+    for (const item of billItems) {
+      const qty = Math.max(0.001, Number(item.qty) || 1);
+      const price = Math.max(0, Number(item.price) || 0);
+      const mrp = Math.max(price, Number(item.mrp) || price);
+      mrpTotal += Math.round(mrp * qty * 100) / 100;
+      subtotal += Math.round(price * qty * 100) / 100;
+      totalUnits += qty;
+    }
+
+    const manualDisc = Math.max(0, Math.min(subtotal, Number(discountAmount) || 0));
+    const afterManual = Math.max(0, subtotal - manualDisc);
+
+    let coinDiscount = 0;
+    let coinsToUse = 0;
+    const availableCoins = Number(customerLookup?.user?.coins || 0);
+    if (redeemCoins && availableCoins > 0) {
+      const redeemed = calcCoinRedemption(afterManual, availableCoins, coinConfig, shopData);
+      coinsToUse = redeemed.coinsToUse;
+      coinDiscount = redeemed.discount;
+    }
+
+    const finalTotal = Math.max(0, Math.round((afterManual - coinDiscount) * 100) / 100);
+    const totalSavings = Math.max(0, Math.round((mrpTotal - finalTotal) * 100) / 100);
+    const isNewWalkin = customerPhone.replace(/\D/g, '').length === 10 && customerLookup && !customerLookup.found;
+    const estimatedCoinsEarned = customerPhone.replace(/\D/g, '').length === 10
+      ? calcPosEarnPreview(finalTotal, isNewWalkin, coinConfig, shopData)
+      : 0;
+
+    return {
+      mrpTotal: Math.round(mrpTotal * 100) / 100,
+      subtotal: Math.round(subtotal * 100) / 100,
+      manualDisc: Math.round(manualDisc * 100) / 100,
+      coinDiscount: Math.round(coinDiscount * 100) / 100,
+      coinsToUse,
+      finalTotal,
+      totalSavings,
+      totalUnits: Math.round(totalUnits * 1000) / 1000,
+      estimatedCoinsEarned,
+      isNewWalkin,
+    };
+  }, [billItems, discountAmount, redeemCoins, customerLookup, customerPhone, coinConfig, shopData]);
+
+  // Cash change due calculation
+  const cashCalculation = useMemo(() => {
+    const given = Number(cashTendered) || 0;
+    const changeDue = Math.max(0, Math.round((given - totals.finalTotal) * 100) / 100);
+    const balanceRemaining = Math.max(0, Math.round((totals.finalTotal - given) * 100) / 100);
+    return {
+      given,
+      changeDue,
+      balanceRemaining,
+      isExactOrMore: given >= totals.finalTotal,
+    };
+  }, [cashTendered, totals.finalTotal]);
+
+  // Live Khata ledger impact & split payment preview
+  const khataPreview = useMemo(() => {
+    const billTotal = totals.finalTotal;
+    const rawPaid = khataSplitEnabled ? Math.max(0, Number(khataPaidNow) || 0) : 0;
+    const paidNowNum = Math.min(billTotal, Math.round(rawPaid * 100) / 100);
+    const addedToKhata = Math.max(0, Math.round((billTotal - paidNowNum) * 100) / 100);
+    const prevBalance = Number(customerLookup?.khata?.currentBalance || 0);
+    const newTotalKhataPayable = Math.round((prevBalance + addedToKhata) * 100) / 100;
+    const hasAccount = Boolean(customerLookup?.khata?.hasAccount);
+    const isFirstTimeKhata = !hasAccount;
+    const creditLimit = Number(customerLookup?.khata?.creditLimit || 0);
+    const willExceedLimit = creditLimit > 0 && newTotalKhataPayable > creditLimit;
+    const isOverLimitNow = creditLimit > 0 && prevBalance >= creditLimit;
+    return {
+      paidNowNum,
+      addedToKhata,
+      prevBalance,
+      newTotalKhataPayable,
+      hasAccount,
+      isFirstTimeKhata,
+      creditLimit,
+      willExceedLimit,
+      isOverLimitNow,
+    };
+  }, [totals.finalTotal, khataSplitEnabled, khataPaidNow, customerLookup]);
+
   // --- ADD ITEM TO BILL ---
   const addInventoryItemToBill = (invItem, stepQty = 1) => {
     if (!invItem?.product) return;
@@ -1111,93 +1198,6 @@ export default function CounterPosTab({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [customerPhone, posEnabled, shopData?._id, isOnline]);
-
-  // --- TOTALS & LOYALTY CALCULATION ---
-  const totals = useMemo(() => {
-    let mrpTotal = 0;
-    let subtotal = 0;
-    let totalUnits = 0;
-
-    for (const item of billItems) {
-      const qty = Math.max(0.001, Number(item.qty) || 1);
-      const price = Math.max(0, Number(item.price) || 0);
-      const mrp = Math.max(price, Number(item.mrp) || price);
-      mrpTotal += Math.round(mrp * qty * 100) / 100;
-      subtotal += Math.round(price * qty * 100) / 100;
-      totalUnits += qty;
-    }
-
-    const manualDisc = Math.max(0, Math.min(subtotal, Number(discountAmount) || 0));
-    const afterManual = Math.max(0, subtotal - manualDisc);
-
-    let coinDiscount = 0;
-    let coinsToUse = 0;
-    const availableCoins = Number(customerLookup?.user?.coins || 0);
-    if (redeemCoins && availableCoins > 0) {
-      const redeemed = calcCoinRedemption(afterManual, availableCoins, coinConfig, shopData);
-      coinsToUse = redeemed.coinsToUse;
-      coinDiscount = redeemed.discount;
-    }
-
-    const finalTotal = Math.max(0, Math.round((afterManual - coinDiscount) * 100) / 100);
-    const totalSavings = Math.max(0, Math.round((mrpTotal - finalTotal) * 100) / 100);
-    const isNewWalkin = customerPhone.replace(/\D/g, '').length === 10 && customerLookup && !customerLookup.found;
-    const estimatedCoinsEarned = customerPhone.replace(/\D/g, '').length === 10
-      ? calcPosEarnPreview(finalTotal, isNewWalkin, coinConfig, shopData)
-      : 0;
-
-    return {
-      mrpTotal: Math.round(mrpTotal * 100) / 100,
-      subtotal: Math.round(subtotal * 100) / 100,
-      manualDisc: Math.round(manualDisc * 100) / 100,
-      coinDiscount: Math.round(coinDiscount * 100) / 100,
-      coinsToUse,
-      finalTotal,
-      totalSavings,
-      totalUnits: Math.round(totalUnits * 1000) / 1000,
-      estimatedCoinsEarned,
-      isNewWalkin,
-    };
-  }, [billItems, discountAmount, redeemCoins, customerLookup, customerPhone, coinConfig, shopData]);
-
-  // Cash change due calculation
-  const cashCalculation = useMemo(() => {
-    const given = Number(cashTendered) || 0;
-    const changeDue = Math.max(0, Math.round((given - totals.finalTotal) * 100) / 100);
-    const balanceRemaining = Math.max(0, Math.round((totals.finalTotal - given) * 100) / 100);
-    return {
-      given,
-      changeDue,
-      balanceRemaining,
-      isExactOrMore: given >= totals.finalTotal,
-    };
-  }, [cashTendered, totals.finalTotal]);
-
-  // Live Khata ledger impact & split payment preview
-  const khataPreview = useMemo(() => {
-    const billTotal = totals.finalTotal;
-    const rawPaid = khataSplitEnabled ? Math.max(0, Number(khataPaidNow) || 0) : 0;
-    const paidNowNum = Math.min(billTotal, Math.round(rawPaid * 100) / 100);
-    const addedToKhata = Math.max(0, Math.round((billTotal - paidNowNum) * 100) / 100);
-    const prevBalance = Number(customerLookup?.khata?.currentBalance || 0);
-    const newTotalKhataPayable = Math.round((prevBalance + addedToKhata) * 100) / 100;
-    const hasAccount = Boolean(customerLookup?.khata?.hasAccount);
-    const isFirstTimeKhata = !hasAccount;
-    const creditLimit = Number(customerLookup?.khata?.creditLimit || 0);
-    const willExceedLimit = creditLimit > 0 && newTotalKhataPayable > creditLimit;
-    const isOverLimitNow = creditLimit > 0 && prevBalance >= creditLimit;
-    return {
-      paidNowNum,
-      addedToKhata,
-      prevBalance,
-      newTotalKhataPayable,
-      hasAccount,
-      isFirstTimeKhata,
-      creditLimit,
-      willExceedLimit,
-      isOverLimitNow,
-    };
-  }, [totals.finalTotal, khataSplitEnabled, khataPaidNow, customerLookup]);
 
   // --- TODAY'S STATS (merges server orders + local pending/cached IndexedDB bills) ---
   const posOrders = useMemo(() => {
