@@ -28,6 +28,7 @@ export default function InventoryTab({
   handleInventoryRemove,
   handleGlobalMrpUpdate,
   onInventoryRefresh,
+  onShopUpdated,
   fetchMasterCatalog,
   masterCatalogTotal = 0,
 }) {
@@ -48,13 +49,45 @@ export default function InventoryTab({
     setVisibleCount(30);
   }, [inventoryFilter, deferredInventorySearch]);
 
-  // States for Inline Price & MRP Editing
+  // States for Inline Price, Stock Count & MRP Editing
   const [editingId, setEditingId] = useState(null);
   const [tempPrice, setTempPrice] = useState("");
+  const [editingStockId, setEditingStockId] = useState(null);
+  const [tempStockCount, setTempStockCount] = useState("");
+  const [isSavingInventoryMode, setIsSavingInventoryMode] = useState(false);
   const [editingMrpId, setEditingMrpId] = useState(null);
   const [tempMrp, setTempMrp] = useState("");
   const [isSavingMrp, setIsSavingMrp] = useState(false);
   const [addingId, setAddingId] = useState(null);
+
+  const inventoryMode = shopData?.inventoryMode || 'manual';
+  const isStockCountMode = inventoryMode === 'stock_count';
+
+  const handleToggleInventoryMode = async (nextMode) => {
+    if (!shopData?._id || isSavingInventoryMode || nextMode === inventoryMode) return;
+    setIsSavingInventoryMode(true);
+    try {
+      const res = await shopFetch(shopData, `/shops/${shopData._id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ inventoryMode: nextMode }),
+      });
+      const updated = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(updated.error || "Could not update inventory mode", "error");
+        return;
+      }
+      if (onShopUpdated) onShopUpdated(updated);
+      toast(
+        nextMode === 'stock_count'
+          ? "📊 Auto Stock Count Mode enabled! POS & Accepted online orders will deduct stock."
+          : "🟢 Manual Stock Mode enabled (In Stock / Out of Stock toggle)."
+      );
+    } catch {
+      toast("Network error updating inventory mode", "error");
+    } finally {
+      setIsSavingInventoryMode(false);
+    }
+  };
 
   const canEditMrp = shopData?.canEditMrp !== false;
   const canRequestCatalog = shopData?.canRequestCatalogItems !== false;
@@ -421,8 +454,8 @@ export default function InventoryTab({
   const remainingCatalogCount = unfilteredMissingTotal !== null
     ? Math.max(0, unfilteredMissingTotal - locallyAddedIds.size)
     : (masterCatalogTotal > 0
-        ? Math.max(0, masterCatalogTotal - shopProductIdSet.size)
-        : availableToAdd.length);
+      ? Math.max(0, masterCatalogTotal - shopProductIdSet.size)
+      : availableToAdd.length);
 
   // Auto-load next page if adding items reduced visible cards below viewport fill
   useEffect(() => {
@@ -491,6 +524,8 @@ export default function InventoryTab({
       list = [...list].sort((a, b) => (Number(a.featuredRank ?? 999)) - (Number(b.featuredRank ?? 999)));
     } else if (inventoryFilter === 'outOfStock') {
       list = list.filter(i => !i.inStock);
+    } else if (inventoryFilter === 'lowStock') {
+      list = list.filter(i => Number(i.stockCount || 0) > 0 && Number(i.stockCount || 0) <= 5);
     }
 
     const rawQ = deferredInventorySearch.trim();
@@ -544,6 +579,10 @@ export default function InventoryTab({
 
   const featuredCount = useMemo(() => safeInventory.filter(i => i.isFeatured).length, [safeInventory]);
   const outOfStockCount = useMemo(() => safeInventory.filter(i => !i.inStock).length, [safeInventory]);
+  const lowStockCount = useMemo(
+    () => safeInventory.filter(i => Number(i.stockCount || 0) > 0 && Number(i.stockCount || 0) <= 5).length,
+    [safeInventory]
+  );
 
   // 🔫 BARCODE SCANNER (USB/BLUETOOTH GUN + PHONE CAMERA + FULL-DB LOOKUP + SCAN-TO-LINK + SEND-TO-ADMIN)
   const [scannerListening, setScannerListening] = useState(true);
@@ -1796,8 +1835,8 @@ export default function InventoryTab({
                 <span>
                   {searchMaster.trim()
                     ? (loadedMasterQuery === searchMaster.trim()
-                        ? `Showing ${displayedAvailable.length} of ${filteredMissingTotal} matching unadded items`
-                        : `Showing ${displayedAvailable.length} instant matches…`)
+                      ? `Showing ${displayedAvailable.length} of ${filteredMissingTotal} matching unadded items`
+                      : `Showing ${displayedAvailable.length} instant matches…`)
                     : `Showing ${displayedAvailable.length} of ${remainingCatalogCount} remaining catalog items`}
                 </span>
                 {isLoadingAvailable && displayedAvailable.length > 0 && (
@@ -1992,6 +2031,72 @@ export default function InventoryTab({
         </div>
       </div>
 
+      {/* 📊 INVENTORY MODE SWITCHER (MANUAL vs AUTO STOCK COUNT) */}
+      <div style={{
+        backgroundColor: isStockCountMode ? '#eff6ff' : '#f8fafc',
+        border: `1.5px solid ${isStockCountMode ? '#93c5fd' : '#e2e8f0'}`,
+        borderRadius: '14px',
+        padding: '12px 14px',
+        marginBottom: '14px',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        gap: '12px',
+        flexWrap: 'wrap',
+      }}>
+        <div style={{ minWidth: '220px', flex: 1 }}>
+          <div style={{ fontWeight: 900, fontSize: '0.9rem', color: '#0f172a', display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span>{isStockCountMode ? '📊 Auto Stock Count Mode' : '🟢 Manual Stock Mode'}</span>
+            {isStockCountMode && lowStockCount > 0 && (
+              <span style={{ background: '#fef3c7', color: '#b45309', border: '1px solid #fcd34d', padding: '1px 8px', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 800 }}>
+                ⚠️ {lowStockCount} Low Stock
+              </span>
+            )}
+          </div>
+          <div style={{ fontSize: '0.76rem', color: '#475569', marginTop: '2px' }}>
+            {isStockCountMode
+              ? 'Deducts stock automatically on POS bills & accepted online orders, and marks Out of Stock at 0.'
+              : 'Uses simple In Stock / Out of Stock switches. Switch to Auto Stock Count to track unit quantities.'}
+          </div>
+        </div>
+        <div style={{ display: 'flex', background: '#e2e8f0', borderRadius: '10px', padding: '3px', gap: '3px' }}>
+          <button
+            type="button"
+            disabled={isSavingInventoryMode}
+            onClick={() => handleToggleInventoryMode('manual')}
+            style={{
+              padding: '6px 12px',
+              borderRadius: '8px',
+              border: 'none',
+              fontSize: '0.78rem',
+              fontWeight: 800,
+              cursor: isSavingInventoryMode ? 'wait' : 'pointer',
+              backgroundColor: !isStockCountMode ? '#0f172a' : 'transparent',
+              color: !isStockCountMode ? '#ffffff' : '#475569',
+            }}
+          >
+            🟢 Manual
+          </button>
+          <button
+            type="button"
+            disabled={isSavingInventoryMode}
+            onClick={() => handleToggleInventoryMode('stock_count')}
+            style={{
+              padding: '6px 12px',
+              borderRadius: '8px',
+              border: 'none',
+              fontSize: '0.78rem',
+              fontWeight: 800,
+              cursor: isSavingInventoryMode ? 'wait' : 'pointer',
+              backgroundColor: isStockCountMode ? '#2563eb' : 'transparent',
+              color: isStockCountMode ? '#ffffff' : '#475569',
+            }}
+          >
+            📊 Stock Count
+          </button>
+        </div>
+      </div>
+
       {/* 🏷️ FILTER PILLS FOR FAST GROUPING & FEATURED OVERVIEW */}
       <div style={{ display: 'flex', gap: '8px', marginBottom: '15px', overflowX: 'auto', paddingBottom: '4px' }}>
         <button
@@ -2043,6 +2148,25 @@ export default function InventoryTab({
         >
           🔴 Out of Stock ({outOfStockCount})
         </button>
+        {(isStockCountMode || lowStockCount > 0) && (
+          <button
+            onClick={() => { setInventoryFilter('lowStock'); setSearchInventoryInput(''); }}
+            style={{
+              padding: '8px 14px',
+              borderRadius: '20px',
+              border: 'none',
+              fontSize: '0.85rem',
+              fontWeight: '700',
+              cursor: 'pointer',
+              backgroundColor: inventoryFilter === 'lowStock' ? '#ea580c' : '#ffedd5',
+              color: inventoryFilter === 'lowStock' ? '#fff' : '#c2410c',
+              transition: '0.15s',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            ⚠️ Low Stock ({lowStockCount})
+          </button>
+        )}
       </div>
 
       {inventoryFilter === 'featured' && (
@@ -2326,10 +2450,76 @@ export default function InventoryTab({
                         <button onClick={() => setEditingId(null)} style={{ padding: '6px 10px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '6px', cursor: 'pointer' }}>❌</button>
                       </div>
                     ) : (
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                         <span style={{ fontWeight: '900', color: '#16a34a', fontSize: '1.1rem' }}>₹{item.sellingPrice}</span>
                         <button onClick={() => { setEditingId(item.product._id); setTempPrice(item.sellingPrice); }} style={{ background: 'none', border: 'none', color: '#3b82f6', fontSize: '0.8rem', cursor: 'pointer', fontWeight: '800', padding: 0, textDecoration: 'underline' }}>
                           Edit Price
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Inline Stock Qty Editor */}
+                    {editingStockId === item.product._id ? (
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.78rem', fontWeight: 800, color: '#334155' }}>Qty:</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={tempStockCount}
+                          onChange={e => setTempStockCount(e.target.value)}
+                          style={{ width: '74px', padding: '5px 8px', borderRadius: '6px', border: '2px solid #2563eb', outline: 'none', fontWeight: 'bold', fontSize: '0.85rem' }}
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextQty = Math.max(0, Number(tempStockCount) || 0);
+                            const nextInStock = isStockCountMode ? (nextQty > 0) : item.inStock;
+                            handleInventoryUpdate(item.product._id, item.sellingPrice, nextInStock, undefined, undefined, item.product, nextQty);
+                            setEditingStockId(null);
+                          }}
+                          style={{ padding: '5px 10px', backgroundColor: '#2563eb', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.78rem', cursor: 'pointer' }}
+                        >
+                          Save Qty
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingStockId(null)}
+                          style={{ padding: '5px 8px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '0.78rem' }}
+                        >
+                          ❌
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px', flexWrap: 'wrap' }}>
+                        {(() => {
+                          const qtyVal = Number(item.stockCount) || 0;
+                          const isLow = qtyVal > 0 && qtyVal <= 5;
+                          const isZero = qtyVal <= 0;
+                          return (
+                            <span style={{
+                              fontSize: '0.76rem',
+                              fontWeight: 800,
+                              padding: '2px 8px',
+                              borderRadius: '999px',
+                              backgroundColor: isZero && isStockCountMode ? '#fee2e2' : isLow ? '#fef3c7' : '#eff6ff',
+                              color: isZero && isStockCountMode ? '#b91c1c' : isLow ? '#b45309' : '#1d4ed8',
+                              border: `1px solid ${isZero && isStockCountMode ? '#fecaca' : isLow ? '#fde68a' : '#bfdbfe'}`,
+                            }}>
+                              📦 Stock: {qtyVal}{isLow ? ' (Low)' : ''}
+                            </span>
+                          );
+                        })()}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingStockId(item.product._id);
+                            setTempStockCount(String(item.stockCount ?? 0));
+                          }}
+                          style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '0.76rem', cursor: 'pointer', fontWeight: '800', padding: 0, textDecoration: 'underline' }}
+                        >
+                          Edit Stock
                         </button>
                       </div>
                     )}

@@ -54,3 +54,27 @@ ReactDOM.createRoot(document.getElementById('root')).render(
   </React.StrictMode>,
 )
 
+// Register conservative app-shell Service Worker in production web/PWA builds
+// (skipped inside Capacitor Android native wrapper).
+if (import.meta.env.PROD && typeof window !== 'undefined' && 'serviceWorker' in navigator) {
+  const isNative = Boolean(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform());
+  if (!isNative) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('/sw.js').then((reg) => {
+        if (reg.waiting) {
+          window.dispatchEvent(new CustomEvent('ZEEPZY_SW_UPDATE_READY', { detail: { registration: reg } }));
+        }
+        reg.addEventListener('updatefound', () => {
+          const worker = reg.installing;
+          if (!worker) return;
+          worker.addEventListener('statechange', () => {
+            if (worker.state === 'installed' && navigator.serviceWorker.controller) {
+              window.dispatchEvent(new CustomEvent('ZEEPZY_SW_UPDATE_READY', { detail: { registration: reg } }));
+            }
+          });
+        });
+      }).catch(() => {});
+    });
+  }
+}
+

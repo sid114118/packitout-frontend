@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useToast } from './ui/DialogProvider.jsx';
+import { useToast, useConfirm } from './ui/DialogProvider.jsx';
 
 // 🔗 IMPORTING YOUR WORKERS!
 import OrdersTab from './components/ShopDashboard/OrdersTab';
@@ -21,6 +21,18 @@ import { cdnImage } from './utils/cloudinaryUrl.js';
 import { shopFetch, BASE_URL } from './utils/api.js';
 import { playArrivalBell, useOrderAlarm } from './utils/orderAlarm.js';
 import { buildParchiBillWhatsApp, openWhatsAppChat } from './utils/whatsappShare.js';
+import {
+  isPosDbSupported,
+  getLocalInventory,
+  getLocalBills,
+  getOutboxSummary,
+  getSyncMeta,
+} from './utils/posDb.js';
+import {
+  syncShopPosBootstrap,
+  flushPosOutbox,
+  onPosSyncEvent,
+} from './utils/posSync.js';
 
 // ⚡ PERFORMANCE: Cache only lightweight item fields in sessionStorage
 // instead of serializing 6+ MB of full MongoDB BSON documents which blocks the main thread.
@@ -51,7 +63,7 @@ const cacheSlimInventory = (shopId, inventory) => {
   if (!shopId || !Array.isArray(inventory)) return;
   const key = `shop_inventory_${shopId}`;
   if (inventory.length === 0) {
-    try { sessionStorage.removeItem(key); } catch {}
+    try { sessionStorage.removeItem(key); } catch { }
     return;
   }
   const caps = [3000, 1000, 250];
@@ -68,6 +80,7 @@ const cacheSlimInventory = (shopId, inventory) => {
 
 export default function ShopDashboard({ user, onExit }) {
   const toast = useToast();
+  const confirmDialog = useConfirm();
   // --- STATE WITH INSTANT CACHE (0ms First Paint) ---
   const [activeTab, setActiveTab] = useState("orders");
   const [orders, setOrders] = useState(() => {
@@ -115,7 +128,7 @@ export default function ShopDashboard({ user, onExit }) {
           initial = { ...user, inventory: parsedInv };
         }
       }
-    } catch {}
+    } catch { }
     return initial;
   });
 
@@ -142,6 +155,63 @@ export default function ShopDashboard({ user, onExit }) {
   const [khataSummary, setKhataSummary] = useState(null);
   const [khataFocusPhone, setKhataFocusPhone] = useState('');
   const [khataRefreshSignal, setKhataRefreshSignal] = useState(0);
+  const [posSyncState, setPosSyncState] = useState(() => ({
+    online: typeof navigator !== 'undefined' ? navigator.onLine !== false : true,
+    pendingCount: 0,
+    failedCount: 0,
+    syncing: false,
+    lastSyncAt: null,
+    idbSupported: isPosDbSupported(),
+    swUpdateReg: null,
+  }));
+
+  const handleManualPosSync = async ({ retryFailed = true } = {}) => {
+    if (!shopData?._id) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      toast('You are offline. Bills are safely saved on this device and will sync when internet returns.', 'info');
+      return;
+    }
+    setPosSyncState(prev => ({ ...prev, syncing: true }));
+    const res = await flushPosOutbox(shopData, { retryFailed });
+    if (res?.authExpired) {
+      toast('Session expired. Please log in again to sync offline bills.', 'error');
+      setPosSyncState(prev => ({ ...prev, syncing: false }));
+      return;
+    }
+    await syncShopPosBootstrap(shopData);
+    const summary = await getOutboxSummary(shopData._id);
+    const meta = await getSyncMeta(shopData._id);
+    setPosSyncState(prev => ({
+      ...prev,
+      syncing: false,
+      pendingCount: summary.pendingCount,
+      failedCount: summary.failedCount,
+      lastSyncAt: meta?.lastSyncAt || prev.lastSyncAt,
+    }));
+    if ((res?.syncedCount || 0) > 0) {
+      toast(`✅ Synced ${res.syncedCount} offline item${res.syncedCount > 1 ? 's' : ''}!`);
+      fetchOrders();
+      fetchKhataSummary();
+    } else if (summary.failedCount > 0) {
+      toast(`${summary.failedCount} offline item(s) could not sync. Check details in Recent Bills.`, 'error');
+    } else {
+      toast('All POS data is up to date ✅');
+    }
+  };
+
+  const handleSafeExit = async () => {
+    const unsynced = posSyncState.pendingCount + posSyncState.failedCount;
+    if (unsynced > 0) {
+      const ok = await confirmDialog({
+        title: 'Unsynced Offline Bills!',
+        message: `You still have ${unsynced} offline bill(s)/payment(s) waiting to sync to the server. Wait for internet & sync before logging out if possible.`,
+        confirmText: 'Logout Anyway',
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    onExit?.();
+  };
 
   // 🚨 Global pending-order alarm: keeps ringing across POS, Khata, Inventory, etc.
   const pendingOnlineOrdersCount = orders.filter(o => o && o.status === 'Pending').length;
@@ -163,7 +233,7 @@ export default function ShopDashboard({ user, onExit }) {
       const data = await res.json();
       const list = Array.isArray(data) ? data : [];
       setOrders(list);
-      try { sessionStorage.setItem(`shop_orders_${shopData._id}`, JSON.stringify(list)); } catch {}
+      try { sessionStorage.setItem(`shop_orders_${shopData._id}`, JSON.stringify(list)); } catch { }
     } catch (err) { console.log(err); }
   };
 
@@ -202,9 +272,9 @@ export default function ShopDashboard({ user, onExit }) {
       setMasterCatalog(items);
       if (typeof data?.total === 'number') {
         setMasterCatalogTotal(data.total);
-        try { sessionStorage.setItem(`shop_master_catalog_total`, String(data.total)); } catch {}
+        try { sessionStorage.setItem(`shop_master_catalog_total`, String(data.total)); } catch { }
       }
-      try { sessionStorage.setItem(`shop_master_catalog`, JSON.stringify(items)); } catch {}
+      try { sessionStorage.setItem(`shop_master_catalog`, JSON.stringify(items)); } catch { }
     } catch (err) {
       console.log(err);
       setCatalogError(err.message || "Failed to load catalog");
@@ -295,6 +365,141 @@ export default function ShopDashboard({ user, onExit }) {
       eventSource.close();
     };
   }, [shopData._id]);
+
+  // --- LOCAL-FIRST INDEXEDDB HYDRATION & FIFO BACKGROUND SYNC ---
+  useEffect(() => {
+    const sid = shopData?._id ? String(shopData._id) : '';
+    if (!sid) return;
+    let cancelled = false;
+
+    const hydrateFromLocalDb = async () => {
+      if (!isPosDbSupported()) return;
+      const [localInv, localBills, outbox, meta] = await Promise.all([
+        getLocalInventory(sid),
+        getLocalBills(sid),
+        getOutboxSummary(sid),
+        getSyncMeta(sid),
+      ]);
+      if (cancelled) return;
+
+      if (localInv.length > 0) {
+        setShopData(prev => {
+          if (Array.isArray(prev?.inventory) && prev.inventory.length > 0) return prev;
+          setIsInventoryLoading(false);
+          return { ...prev, inventory: localInv };
+        });
+      }
+
+      if (localBills.length > 0) {
+        setOrders(prev => {
+          const existingKeys = new Set(prev.map(o => String(o?.clientBillId || o?._id || '')));
+          const extras = localBills.filter(lb => !existingKeys.has(String(lb?.clientBillId || lb?._id || '')));
+          return extras.length > 0 ? [...extras, ...prev] : prev;
+        });
+      }
+
+      setPosSyncState(prev => ({
+        ...prev,
+        pendingCount: outbox.pendingCount,
+        failedCount: outbox.failedCount,
+        lastSyncAt: meta?.lastSyncAt || prev.lastSyncAt,
+      }));
+    };
+
+    hydrateFromLocalDb();
+    syncShopPosBootstrap(shopData);
+
+    const unsubscribeSync = onPosSyncEvent((detail) => {
+      if (detail?.shopId && String(detail.shopId) !== sid) return;
+      if (detail?.authExpired) {
+        toast('Session expired. Log in again to sync offline bills.', 'error');
+      }
+      if (detail?.itemSynced && detail?.type === 'CREATE_POS_BILL' && detail?.order) {
+        setOrders(prev => {
+          let replaced = false;
+          const next = prev.map(o => {
+            if ((detail.clientBillId && o?.clientBillId === detail.clientBillId) || String(o?._id) === String(detail.order._id)) {
+              replaced = true;
+              return { ...detail.order, clientBillId: detail.clientBillId };
+            }
+            return o;
+          });
+          return replaced ? next : [detail.order, ...next];
+        });
+        if (Array.isArray(detail.inventoryUpdates) && detail.inventoryUpdates.length > 0) {
+          const patchMap = new Map(detail.inventoryUpdates.map(u => [String(u.productId), u]));
+          setShopData(prev => {
+            const nextInv = (prev?.inventory || []).map(item => {
+              const pid = String(item?.product?._id || item?.product || '');
+              const upd = patchMap.get(pid);
+              return upd ? { ...item, stockCount: upd.stockCount, inStock: upd.inStock } : item;
+            });
+            cacheSlimInventory(prev?._id, nextInv);
+            return { ...prev, inventory: nextInv };
+          });
+        }
+        fetchKhataSummary();
+        setKhataRefreshSignal(s => s + 1);
+      } else if (detail?.itemSynced && detail?.type === 'KHATA_RECORD_PAYMENT') {
+        fetchKhataSummary();
+        fetchOrders();
+        setKhataRefreshSignal(s => s + 1);
+      }
+
+      setPosSyncState(prev => ({
+        ...prev,
+        syncing: detail?.syncing !== undefined ? Boolean(detail.syncing) : prev.syncing,
+        pendingCount: detail?.pendingCount !== undefined ? Number(detail.pendingCount) : prev.pendingCount,
+        failedCount: detail?.failedCount !== undefined ? Number(detail.failedCount) : prev.failedCount,
+        lastSyncAt: detail?.lastSyncAt || prev.lastSyncAt,
+      }));
+    });
+
+    const onOnline = () => {
+      setPosSyncState(prev => ({ ...prev, online: true }));
+      syncShopPosBootstrap(shopData);
+    };
+    const onOffline = () => {
+      setPosSyncState(prev => ({ ...prev, online: false, syncing: false }));
+    };
+    const onSwUpdate = (e) => {
+      setPosSyncState(prev => ({ ...prev, swUpdateReg: e?.detail?.registration || null }));
+    };
+
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('ZEEPZY_SW_UPDATE_READY', onSwUpdate);
+
+    const retryTimer = setInterval(async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      const summary = await getOutboxSummary(sid);
+      if (summary.pendingCount > 0) {
+        flushPosOutbox(shopData);
+      }
+    }, 20000);
+
+    return () => {
+      cancelled = true;
+      unsubscribeSync();
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('ZEEPZY_SW_UPDATE_READY', onSwUpdate);
+      clearInterval(retryTimer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shopData?._id]);
+
+  // Warn before closing browser tab if offline bills are still waiting to sync
+  useEffect(() => {
+    const unsynced = posSyncState.pendingCount + posSyncState.failedCount;
+    if (unsynced <= 0) return;
+    const onBeforeUnload = (e) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [posSyncState.pendingCount, posSyncState.failedCount]);
 
   // Shop-scoped fetch — was pulling every order on the platform every 10s and
   // filtering client-side, which leaked other shops' orders and got slower as
@@ -419,7 +624,12 @@ export default function ShopDashboard({ user, onExit }) {
     }
   };
 
-  const handleInventoryUpdate = async (productId, sellingPrice, inStock = true, isFeatured = undefined, featuredRank = undefined, productDoc = null) => {
+  const handleInventoryUpdate = async (productId, sellingPrice, inStock = true, isFeatured = undefined, featuredRank = undefined, productDoc = null, stockCount = undefined) => {
+    const isStockMode = shopData?.inventoryMode === 'stock_count';
+    const hasStockVal = stockCount !== undefined && stockCount !== null && stockCount !== '' && Number.isFinite(Number(stockCount));
+    const parsedStock = hasStockVal ? Math.max(0, Math.round(Number(stockCount) * 1000) / 1000) : undefined;
+    const effectiveInStock = (isStockMode && hasStockVal) ? (parsedStock > 0 ? Boolean(inStock) : false) : Boolean(inStock);
+
     // ⚡ OPTIMISTIC UI: Update existing item OR insert newly added item instantly in memory!
     setShopData(prev => {
       const inv = prev?.inventory || [];
@@ -431,7 +641,8 @@ export default function ShopDashboard({ user, onExit }) {
           return {
             ...item,
             sellingPrice: Number(sellingPrice),
-            inStock: Boolean(inStock),
+            inStock: effectiveInStock,
+            ...(hasStockVal ? { stockCount: parsedStock } : {}),
             ...(isFeatured !== undefined ? { isFeatured: Boolean(isFeatured) } : {}),
             ...(featuredRank !== undefined ? { featuredRank: Number(featuredRank) } : {}),
           };
@@ -444,7 +655,8 @@ export default function ShopDashboard({ user, onExit }) {
           updatedInv.unshift({
             product: resolvedProduct,
             sellingPrice: Number(sellingPrice),
-            inStock: Boolean(inStock),
+            stockCount: hasStockVal ? parsedStock : 0,
+            inStock: effectiveInStock,
             isFeatured: Boolean(isFeatured),
             featuredRank: featuredRank !== undefined ? Number(featuredRank) : 999,
           });
@@ -455,7 +667,8 @@ export default function ShopDashboard({ user, onExit }) {
     });
 
     try {
-      const payload = { productId, sellingPrice: Number(sellingPrice), inStock };
+      const payload = { productId, sellingPrice: Number(sellingPrice), inStock: effectiveInStock };
+      if (hasStockVal) payload.stockCount = parsedStock;
       if (isFeatured !== undefined) payload.isFeatured = isFeatured;
       if (featuredRank !== undefined) payload.featuredRank = Number(featuredRank);
 
@@ -584,7 +797,7 @@ export default function ShopDashboard({ user, onExit }) {
     let waWindow = null;
     try {
       waWindow = window.open('about:blank', '_blank');
-    } catch {}
+    } catch { }
 
     try {
       const res = await shopFetch(shopData, `/parchis/${selectedParchi._id}/send-bill`, {
@@ -623,7 +836,7 @@ export default function ShopDashboard({ user, onExit }) {
         return true;
       } else {
         if (waWindow && !waWindow.closed) {
-          try { waWindow.close(); } catch {}
+          try { waWindow.close(); } catch { }
         }
         const err = await res.json().catch(() => ({}));
         toast(err.error || "Failed to send the bill. Please try again.", 'error');
@@ -631,7 +844,7 @@ export default function ShopDashboard({ user, onExit }) {
       }
     } catch (err) {
       if (waWindow && !waWindow.closed) {
-        try { waWindow.close(); } catch {}
+        try { waWindow.close(); } catch { }
       }
       console.log(err);
       toast("Something went wrong sending the bill.", 'error');
@@ -694,7 +907,83 @@ export default function ShopDashboard({ user, onExit }) {
           </span>
         </button>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+          {/* 🔄 LIVE OFFLINE/SYNC STATUS PILL */}
+          {(() => {
+            const hasFailed = posSyncState.failedCount > 0;
+            const hasPending = posSyncState.pendingCount > 0;
+            const isOnline = posSyncState.online;
+            let bg = 'rgba(16, 185, 129, 0.16)';
+            let fg = '#6ee7b7';
+            let border = '1px solid rgba(52, 211, 153, 0.45)';
+            let label = '🟢 Synced';
+            if (posSyncState.syncing) {
+              bg = 'rgba(245, 158, 11, 0.2)';
+              fg = '#fde68a';
+              border = '1px solid rgba(251, 191, 36, 0.5)';
+              label = `🟡 Syncing${hasPending ? ` (${posSyncState.pendingCount})` : '…'}`;
+            } else if (hasFailed) {
+              bg = 'rgba(239, 68, 68, 0.24)';
+              fg = '#fecaca';
+              border = '1px solid rgba(248, 113, 113, 0.6)';
+              label = `⚠️ ${posSyncState.failedCount} Sync Error`;
+            } else if (!isOnline) {
+              bg = 'rgba(239, 68, 68, 0.22)';
+              fg = '#fca5a5';
+              border = '1px solid rgba(248, 113, 113, 0.5)';
+              label = hasPending ? `🔴 Offline • ${posSyncState.pendingCount} Saved` : '🔴 Offline Mode';
+            } else if (hasPending) {
+              bg = 'rgba(245, 158, 11, 0.2)';
+              fg = '#fde68a';
+              border = '1px solid rgba(251, 191, 36, 0.5)';
+              label = `🟡 ${posSyncState.pendingCount} Pending Sync`;
+            }
+            return (
+              <button
+                type="button"
+                onClick={() => handleManualPosSync({ retryFailed: true })}
+                title={posSyncState.lastSyncAt ? `Last synced: ${new Date(posSyncState.lastSyncAt).toLocaleTimeString()} — Click to sync now` : 'Click to sync POS cache'}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: '999px',
+                  background: bg,
+                  color: fg,
+                  border,
+                  fontSize: '0.73rem',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {label}
+              </button>
+            );
+          })()}
+
+          {posSyncState.swUpdateReg && (
+            <button
+              type="button"
+              onClick={() => {
+                try {
+                  posSyncState.swUpdateReg.waiting?.postMessage({ type: 'SKIP_WAITING' });
+                } catch { }
+                window.location.reload();
+              }}
+              style={{
+                padding: '5px 10px',
+                borderRadius: '999px',
+                background: '#0284c7',
+                color: '#fff',
+                border: 'none',
+                fontSize: '0.72rem',
+                fontWeight: 800,
+                cursor: 'pointer',
+              }}
+            >
+              🔄 Update Ready
+            </button>
+          )}
+
           <NotificationBell ownerType="shop" owner={shopData} />
 
           <button onClick={() => setProfileModalOpen(true)} title="Shop profile / UPI" style={{ background: 'rgba(255,255,255,0.1)', color: 'white', border: 'none', width: 36, height: 36, borderRadius: '50%', fontSize: '1.05rem', cursor: 'pointer' }}>
@@ -764,7 +1053,7 @@ export default function ShopDashboard({ user, onExit }) {
               </label>
             )}
           </div>
-          <button onClick={onExit} style={{ background: '#ef4444', color: 'white', border: 'none', padding: '6px 12px', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>
+          <button onClick={handleSafeExit} style={{ background: '#ef4444', color: 'white', border: 'none', padding: '6px 12px', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer' }}>
             Logout
           </button>
         </div>
@@ -875,6 +1164,8 @@ export default function ShopDashboard({ user, onExit }) {
             masterCatalog={masterCatalog}
             orders={orders}
             khataSummary={khataSummary}
+            posSyncState={posSyncState}
+            onManualSync={handleManualPosSync}
             onOpenKhataBook={(phone = '') => {
               setKhataFocusPhone(phone || '');
               setActiveTab("khata");
@@ -933,6 +1224,7 @@ export default function ShopDashboard({ user, onExit }) {
             handleInventoryRemove={handleInventoryRemove}
             handleGlobalMrpUpdate={handleGlobalMrpUpdate}
             onInventoryRefresh={refreshShopData}
+            onShopUpdated={updateShopDataSafe}
             fetchMasterCatalog={fetchMasterCatalog}
           />
         )}

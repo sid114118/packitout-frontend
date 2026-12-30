@@ -18,6 +18,17 @@ import {
   extractKhataMeta,
 } from '../../utils/billReceiptGenerator.js';
 import { buildUpiDeepLink } from '../../utils/upi.js';
+import {
+  isPosDbSupported,
+  generateClientId,
+  getLocalInventory,
+  findLocalByBarcode,
+  getLocalCustomerLookup,
+  getLocalBills,
+  saveOfflineBillLocal,
+  queueKhataPaymentLocal,
+} from '../../utils/posDb.js';
+import { flushPosOutbox, onPosSyncEvent } from '../../utils/posSync.js';
 
 const LOOSE_PRESETS = [
   { label: '🍬 Sugar (Chini)', name: 'Loose Sugar (Chini)', qnty: '1 kg', emoji: '🍬', defaultPrice: 44 },
@@ -49,6 +60,8 @@ export default function CounterPosTab({
   khataSummary = null,
   onOpenKhataBook = null,
   onKhataChanged = null,
+  posSyncState = null,
+  onManualSync = null,
 }) {
   const toast = useToast();
   const { config: coinConfig } = useCoinConfig();
@@ -100,6 +113,11 @@ export default function CounterPosTab({
   const [recentBillsFilter, setRecentBillsFilter] = useState('ALL'); // ALL | CASH | UPI | KHATA | CONVERTED
   const [recentBillsLimit, setRecentBillsLimit] = useState(15);
 
+  // --- LOCAL-FIRST INDEXEDDB FALLBACKS ---
+  const [localInventoryFallback, setLocalInventoryFallback] = useState([]);
+  const [localBillsCache, setLocalBillsCache] = useState([]);
+  const isOnline = posSyncState ? posSyncState.online : (typeof navigator !== 'undefined' ? navigator.onLine !== false : true);
+
   const searchInputRef = useRef(null);
   const customPriceInputRef = useRef(null);
   const scanBufferRef = useRef({ chars: '', lastTime: 0 });
@@ -125,10 +143,52 @@ export default function CounterPosTab({
     }
   };
 
-  // --- INDEXED SHOP INVENTORY ---
+  // --- INDEXED SHOP INVENTORY (merges live shopData + IndexedDB fallback for 0ms offline boot) ---
   const validInventory = useMemo(() => {
-    return (shopData?.inventory || []).filter(item => item && item.product);
-  }, [shopData?.inventory]);
+    const live = (shopData?.inventory || []).filter(item => item && item.product);
+    return live.length > 0 ? live : localInventoryFallback;
+  }, [shopData?.inventory, localInventoryFallback]);
+
+  // Hydrate local IndexedDB inventory & bills + react to background sync completions
+  useEffect(() => {
+    const sid = shopData?._id ? String(shopData._id) : '';
+    if (!sid || !isPosDbSupported()) return;
+    let cancelled = false;
+
+    const refreshLocal = async () => {
+      const [inv, bills] = await Promise.all([getLocalInventory(sid), getLocalBills(sid)]);
+      if (cancelled) return;
+      if (inv.length > 0) setLocalInventoryFallback(inv);
+      setLocalBillsCache(bills);
+    };
+    refreshLocal();
+
+    const unsub = onPosSyncEvent((detail) => {
+      if (detail?.shopId && String(detail.shopId) !== sid) return;
+      if (detail?.itemSynced || detail?.bootstrapped) {
+        refreshLocal();
+      }
+      if (detail?.itemSynced && detail?.type === 'CREATE_POS_BILL' && detail?.order) {
+        setLastCompletedBill(prev => {
+          if (!prev?.order) return prev;
+          const prevCid = prev.order.clientBillId || prev.order._id;
+          if (detail.clientBillId && prevCid === detail.clientBillId) {
+            return {
+              ...prev,
+              order: { ...detail.order, clientBillId: detail.clientBillId },
+              khataAccount: detail.khataAccount || prev.khataAccount,
+            };
+          }
+          return prev;
+        });
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [shopData?._id]);
 
   // Extract unique categories for quick-filter tabs
   const availableCategories = useMemo(() => {
@@ -288,8 +348,19 @@ export default function CounterPosTab({
       return;
     }
 
-    // 3. Full-DB Barcode Lookup Fallback (catches items beyond initial 150 master catalog slice)
-    if (shopData?.canUseBarcodeScanner && shopData?._id) {
+    // 3. Local IndexedDB Barcode Index Lookup (<2ms offline/online)
+    if (shopData?._id && isPosDbSupported()) {
+      const inLocalDb = await findLocalByBarcode(shopData._id, clean);
+      if (inLocalDb?.product) {
+        playPosBeep(true);
+        addInventoryItemToBill(inLocalDb);
+        toast(`⚡ Added: ${inLocalDb.product.name} (₹${inLocalDb.sellingPrice || inLocalDb.product.mrp})`);
+        return;
+      }
+    }
+
+    // 4. Full-DB Barcode Lookup Fallback (only when online; catches items beyond initial 150 master catalog slice)
+    if (isOnline && shopData?.canUseBarcodeScanner && shopData?._id) {
       try {
         const res = await shopFetch(
           shopData,
@@ -339,7 +410,7 @@ export default function CounterPosTab({
       }
     }
 
-    // 4. Unrecognized Barcode -> focus custom item
+    // 5. Unrecognized Barcode -> focus custom item
     playPosBeep(false);
     setCustomName(`Scanned Item (${clean})`);
     toast(`🆕 Unlinked Barcode ${clean} — Enter price to add to bill!`, 'info');
@@ -468,7 +539,7 @@ export default function CounterPosTab({
     setIsLookingUpCustomer(false);
   };
 
-  // --- AUTOMATIC CRM LOOKUP ON 10-DIGIT PHONE ---
+  // --- AUTOMATIC CRM LOOKUP ON 10-DIGIT PHONE (0ms IndexedDB first, live refresh when online) ---
   useEffect(() => {
     const clean = customerPhone.replace(/\D/g, '').slice(-10);
     if (!/^[6-9]\d{9}$/.test(clean) || !posEnabled) {
@@ -478,10 +549,33 @@ export default function CounterPosTab({
     }
 
     let cancelled = false;
+    // Instant local IndexedDB lookup (works 100% offline in <2ms)
+    if (shopData?._id && isPosDbSupported()) {
+      getLocalCustomerLookup(shopData._id, clean).then((localData) => {
+        if (!cancelled && localData) {
+          setCustomerLookup(localData);
+          const autoName = localData.user?.name || localData.khata?.customerName || '';
+          if (autoName && !customerName.trim()) {
+            setCustomerName(autoName);
+          }
+        }
+      }).catch(() => { });
+    }
+
+    if (!isOnline) {
+      setRedeemCoins(false);
+      setIsLookingUpCustomer(false);
+      return () => { cancelled = true; };
+    }
+
     const timer = setTimeout(async () => {
       setIsLookingUpCustomer(true);
+      const controller = new AbortController();
+      const abortTimer = setTimeout(() => controller.abort(), 4500);
       try {
-        const res = await shopFetch(shopData, `/shops/${shopData._id}/pos-customer/${clean}`);
+        const res = await shopFetch(shopData, `/shops/${shopData._id}/pos-customer/${clean}`, {
+          signal: controller.signal,
+        });
         if (res.ok && !cancelled) {
           const data = await res.json();
           setCustomerLookup(data);
@@ -491,7 +585,9 @@ export default function CounterPosTab({
           }
         }
       } catch {
-        /* ignore */
+        /* offline or slow — local cache already displayed */
+      } finally {
+        clearTimeout(abortTimer);
       }
       if (!cancelled) setIsLookingUpCustomer(false);
     }, 220);
@@ -501,7 +597,7 @@ export default function CounterPosTab({
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [customerPhone, posEnabled, shopData?._id]);
+  }, [customerPhone, posEnabled, shopData?._id, isOnline]);
 
   // --- TOTALS & LOYALTY CALCULATION ---
   const totals = useMemo(() => {
@@ -590,10 +686,26 @@ export default function CounterPosTab({
     };
   }, [totals.finalTotal, khataSplitEnabled, khataPaidNow, customerLookup]);
 
-  // --- TODAY'S STATS ---
+  // --- TODAY'S STATS (merges server orders + local pending/cached IndexedDB bills) ---
   const posOrders = useMemo(() => {
-    return (orders || []).filter(o => o && o.orderSource === 'POS');
-  }, [orders]);
+    const byKey = new Map();
+    for (const lb of localBillsCache) {
+      if (!lb) continue;
+      const k = String(lb.clientBillId || lb._id || '');
+      if (k) byKey.set(k, lb);
+    }
+    for (const o of orders || []) {
+      if (!o || o.orderSource !== 'POS') continue;
+      const k = String(o.clientBillId || o._id || '');
+      if (!k) continue;
+      const existing = byKey.get(k);
+      // Prefer synced server doc when available, keep pending local doc if server doesn't have it yet
+      if (!existing || existing._offlineSyncStatus !== 'pending' || !String(o._id).startsWith('pos_')) {
+        byKey.set(k, o);
+      }
+    }
+    return Array.from(byKey.values());
+  }, [orders, localBillsCache]);
 
   const todayStats = useMemo(() => {
     const startOfToday = new Date();
@@ -713,31 +825,171 @@ export default function CounterPosTab({
       }
     }
 
-    // Defeat popup blockers: synchronously open target tab during user click before async API roundtrip
+    // Defeat popup blockers: synchronously open target tab during user click when online
     let waWindow = null;
-    if (sendWhatsApp && isValidPhone) {
+    if (sendWhatsApp && isValidPhone && isOnline) {
       try {
         waWindow = window.open('about:blank', '_blank');
       } catch { }
     }
 
     setIsSubmitting(true);
-    try {
-      const payload = {
-        items: billItems,
-        discountAmount: Number(discountAmount) || 0,
-        paymentMethod,
-        customerPhone: isValidPhone ? cleanPhone : '',
-        customerName: customerName.trim(),
-        redeemCoins: Boolean(redeemCoins && coinConfig.enabled && shopData?.coinsRedeemEnabled !== false),
-        ...(paymentMethod === 'KHATA'
-          ? {
-            paidNowAmount: khataSplitEnabled ? khataPreview.paidNowNum : 0,
-            paidNowVia: khataPaidVia,
-          }
-          : {}),
-      };
+    const clientBillId = generateClientId('pos');
+    const clientCreatedAt = new Date().toISOString();
+    const canRedeemNow = Boolean(isOnline && redeemCoins && coinConfig.enabled && shopData?.coinsRedeemEnabled !== false);
+    const payload = {
+      clientBillId,
+      clientCreatedAt,
+      items: billItems,
+      discountAmount: Number(discountAmount) || 0,
+      paymentMethod,
+      customerPhone: isValidPhone ? cleanPhone : '',
+      customerName: customerName.trim(),
+      redeemCoins: canRedeemNow,
+      ...(paymentMethod === 'KHATA'
+        ? {
+          paidNowAmount: khataSplitEnabled ? khataPreview.paidNowNum : 0,
+          paidNowVia: khataPaidVia,
+        }
+        : {}),
+    };
 
+    try {
+      // LOCAL-FIRST PATH (IndexedDB + FIFO Background Sync Queue)
+      if (isPosDbSupported() && shopData?._id) {
+        const effectivePaidNow = paymentMethod === 'KHATA'
+          ? (khataSplitEnabled ? khataPreview.paidNowNum : 0)
+          : totals.finalTotal;
+        const effectiveAddedKhata = paymentMethod === 'KHATA'
+          ? Math.max(0, Math.round((totals.finalTotal - effectivePaidNow) * 100) / 100)
+          : 0;
+        const effectivePaidVia = paymentMethod === 'KHATA'
+          ? (effectivePaidNow > 0 ? khataPaidVia : 'NONE')
+          : (paymentMethod === 'UPI' ? 'UPI' : 'CASH');
+        const effectiveName = customerName.trim() || customerLookup?.user?.name || customerLookup?.khata?.customerName || 'Walk-in Customer';
+        const prevKhata = Number(customerLookup?.khata?.currentBalance || 0);
+        const isFirstKhata = effectiveAddedKhata > 0 && !customerLookup?.khata?.hasAccount;
+
+        const orderPreview = {
+          _id: clientBillId,
+          clientBillId,
+          orderSource: 'POS',
+          shopId: shopData,
+          customerName: effectiveName,
+          customerPhone: isValidPhone ? cleanPhone : '',
+          items: billItems,
+          mrpTotal: totals.mrpTotal,
+          discountAmount: totals.manualDisc + (canRedeemNow ? totals.coinDiscount : 0),
+          savingsAmount: totals.totalSavings,
+          totalAmount: totals.finalTotal,
+          paymentMethod,
+          paymentStatus: effectiveAddedKhata === 0 ? 'Paid' : (effectivePaidNow > 0 ? 'PartiallyPaid' : 'Unpaid'),
+          paidAmount: effectivePaidNow,
+          paidVia: effectivePaidVia,
+          khataAmount: effectiveAddedKhata,
+          khataSettledAmount: 0,
+          khataSnapshot: {
+            synced: true,
+            isFirstKhata,
+            previousDue: prevKhata,
+            paidNow: effectivePaidNow,
+            paidVia: effectivePaidVia,
+            addedDue: effectiveAddedKhata,
+            newTotalDue: Math.round((prevKhata + effectiveAddedKhata) * 100) / 100,
+          },
+          createdAt: clientCreatedAt,
+        };
+
+        const savedLocal = await saveOfflineBillLocal(shopData._id, {
+          clientBillId,
+          clientCreatedAt,
+          billPayload: payload,
+          orderPreview,
+          inventoryMode: shopData.inventoryMode || 'manual',
+          khataDelta: effectiveAddedKhata,
+          customerName: effectiveName,
+        });
+
+        playPosBeep(true);
+        setLocalBillsCache(prev => [savedLocal.order, ...prev]);
+
+        // Reset live counter immediately (<30ms!)
+        setBillItems([]);
+        setDiscountAmount('');
+        setCashTendered('');
+        setCustomerPhone('');
+        setCustomerName('');
+        setCustomerLookup(null);
+        setRedeemCoins(false);
+        setKhataSplitEnabled(false);
+        setKhataPaidNow('');
+        setKhataPaidVia('CASH');
+
+        setLastCompletedBill({
+          order: savedLocal.order,
+          convertedToOnlineUser: false,
+          coinsEarned: 0,
+          customer: null,
+          khataAccount: savedLocal.khataAccount,
+        });
+
+        if (onBillCreated) {
+          onBillCreated(null, savedLocal.order, savedLocal.inventoryUpdates);
+        }
+
+        // Flush in background (if Send WhatsApp was requested online, wait up to 3.5s for live URL)
+        const flushPromise = flushPosOutbox(shopData);
+        let syncedData = null;
+        if (sendWhatsApp && isOnline) {
+          try {
+            const raceRes = await Promise.race([
+              flushPromise,
+              new Promise(resolve => setTimeout(() => resolve({ timedOut: true }), 3500)),
+            ]);
+            if (raceRes?.lastSyncedBill?.order) {
+              syncedData = raceRes.lastSyncedBill;
+            }
+          } catch { /* background continues */ }
+        }
+
+        if (syncedData?.order) {
+          const syncedOrder = { ...syncedData.order, clientBillId };
+          setLastCompletedBill({
+            order: syncedOrder,
+            convertedToOnlineUser: syncedData.convertedToOnlineUser,
+            coinsEarned: syncedData.coinsEarned,
+            customer: syncedData.customer,
+            khataAccount: syncedData.khataAccount,
+          });
+          if (onKhataChanged && (paymentMethod === 'KHATA' || syncedData.khataAccount)) {
+            onKhataChanged(syncedData.khataAccount);
+          }
+          toast(`✅ Bill #${String(syncedOrder._id).slice(-5).toUpperCase()} Saved & Synced!`);
+          if (sendWhatsApp && cleanPhone) {
+            sendBillToCustomerWhatsApp(
+              { ...syncedOrder, customerPhone: syncedOrder.customerPhone || cleanPhone },
+              shopData,
+              { toast, targetWindow: waWindow }
+            );
+          }
+        } else {
+          if (waWindow && !waWindow.closed) {
+            try { waWindow.close(); } catch { }
+          }
+          if (!isOnline) {
+            toast(`📴 Saved Offline (${savedLocal.order.offlineRef}) — will sync automatically! Print or Download PDF now.`, 'info');
+          } else if (sendWhatsApp) {
+            toast(`⏳ Saved Locally (${savedLocal.order.offlineRef}) — syncing in background! Use Print or Download PDF for now.`, 'info');
+          } else {
+            toast(`⚡ Bill Saved (${savedLocal.order.offlineRef}) — syncing in background!`);
+          }
+        }
+
+        setIsSubmitting(false);
+        return;
+      }
+
+      // FALLBACK DIRECT PATH (when IndexedDB is blocked e.g. strict Private/Incognito)
       const res = await shopFetch(shopData, `/shops/${shopData._id}/pos-bills`, {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -813,7 +1065,7 @@ export default function CounterPosTab({
     setIsSubmitting(false);
   };
 
-  // --- INLINE QUICK SETTLE KHATA AT COUNTER ---
+  // --- INLINE QUICK SETTLE KHATA AT COUNTER (Supports Offline Queue) ---
   const handleQuickSettleSubmit = async (e) => {
     e.preventDefault();
     if (!quickSettleTarget) return;
@@ -829,16 +1081,51 @@ export default function CounterPosTab({
       return;
     }
     setIsSettlingKhata(true);
+    const clientMutationId = generateClientId('khata_pay');
+    const paymentPayload = {
+      clientMutationId,
+      accountId: quickSettleTarget.accountId,
+      phone: quickSettleTarget.customerPhone,
+      amount: amt,
+      mode: quickSettleMode,
+      note: 'Quick settled at Counter POS',
+    };
+
     try {
+      if (isPosDbSupported() && shopData?._id) {
+        const updatedLocalAcc = await queueKhataPaymentLocal(shopData._id, {
+          clientMutationId,
+          paymentPayload,
+          phone: quickSettleTarget.customerPhone,
+          customerName: quickSettleTarget.customerName,
+          paidAmount: amt,
+        });
+        playPosBeep(true);
+        const settledPhone = quickSettleTarget.customerPhone;
+        setQuickSettleTarget(null);
+        setQuickSettleAmt('');
+        if (settledPhone && customerPhone.replace(/\D/g, '').slice(-10) === settledPhone) {
+          const localRefresh = await getLocalCustomerLookup(shopData._id, settledPhone);
+          if (localRefresh) setCustomerLookup(localRefresh);
+        }
+        if (isOnline) {
+          const res = await flushPosOutbox(shopData);
+          if (res?.syncedCount > 0) {
+            toast(`✅ ₹${amt} Khata Jama Synced! Remaining Due: ₹${updatedLocalAcc?.currentBalance ?? 0}`);
+            if (onKhataChanged) onKhataChanged(updatedLocalAcc);
+          } else {
+            toast(`⏳ ₹${amt} Khata Jama Saved Locally — syncing in background!`, 'info');
+          }
+        } else {
+          toast(`📴 ₹${amt} Khata Jama Saved Offline! Remaining Due: ₹${updatedLocalAcc?.currentBalance ?? 0}`, 'info');
+        }
+        setIsSettlingKhata(false);
+        return;
+      }
+
       const res = await shopFetch(shopData, `/shops/${shopData._id}/khata/record-payment`, {
         method: 'POST',
-        body: JSON.stringify({
-          accountId: quickSettleTarget.accountId,
-          phone: quickSettleTarget.customerPhone,
-          amount: amt,
-          mode: quickSettleMode,
-          note: 'Quick settled at Counter POS',
-        }),
+        body: JSON.stringify(paymentPayload),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -888,11 +1175,11 @@ export default function CounterPosTab({
     : (paymentMethod === 'KHATA' && khataSplitEnabled && khataPaidVia === 'UPI' ? khataPreview.paidNowNum : 0);
   const upiIntentUri = hasShopUpi && activeUpiAmount > 0
     ? buildUpiDeepLink({
-        upiId: shopData.upiId,
-        payeeName: shopData.name || 'Store',
-        amount: activeUpiAmount,
-        note: `Store Bill #${Date.now().toString().slice(-4)}`,
-      })
+      upiId: shopData.upiId,
+      payeeName: shopData.name || 'Store',
+      amount: activeUpiAmount,
+      note: `Store Bill #${Date.now().toString().slice(-4)}`,
+    })
     : '';
   const upiQrImageUrl = upiIntentUri
     ? `https://api.qrserver.com/v1/create-qr-code/?size=220x220&margin=8&data=${encodeURIComponent(upiIntentUri)}`
@@ -1049,11 +1336,61 @@ export default function CounterPosTab({
         </div>
       </div>
 
+      {/* 📴 OFFLINE / INCOGNITO / PENDING SYNC NOTICE */}
+      {(!isOnline || (posSyncState?.pendingCount || 0) > 0 || (posSyncState?.failedCount || 0) > 0 || !isPosDbSupported()) && (
+        <div style={{
+          padding: '10px 14px',
+          borderRadius: '12px',
+          background: !isPosDbSupported() ? '#fef2f2' : (!isOnline ? '#fef2f2' : '#fffbeb'),
+          border: `1.5px solid ${!isPosDbSupported() || !isOnline ? '#fca5a5' : '#fcd34d'}`,
+          color: !isPosDbSupported() || !isOnline ? '#991b1b' : '#92400e',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '10px',
+          flexWrap: 'wrap',
+          fontSize: '0.8rem',
+          fontWeight: 800,
+        }}>
+          <span>
+            {!isPosDbSupported()
+              ? '⚠️ Private/Incognito mode detected — offline storage is disabled in this window.'
+              : !isOnline
+                ? `🔴 Offline Mode Active — Keep billing! ${(posSyncState?.pendingCount || 0) > 0 ? `${posSyncState.pendingCount} bill(s) saved locally.` : 'Bills save to this device and sync automatically when internet returns.'} Do NOT clear Chrome site data.`
+                : (posSyncState?.failedCount || 0) > 0
+                  ? `⚠️ ${posSyncState.failedCount} offline item(s) failed to sync. Tap Retry Sync to re-upload.`
+                  : `🟡 ${posSyncState?.pendingCount || 0} offline bill(s) syncing to cloud…`}
+          </span>
+          {isOnline && onManualSync && ((posSyncState?.pendingCount || 0) > 0 || (posSyncState?.failedCount || 0) > 0) && (
+            <button
+              type="button"
+              onClick={() => onManualSync({ retryFailed: true })}
+              style={{
+                padding: '5px 11px',
+                borderRadius: '8px',
+                border: 'none',
+                background: '#0f172a',
+                color: '#fff',
+                fontWeight: 900,
+                fontSize: '0.74rem',
+                cursor: 'pointer',
+              }}
+            >
+              🔄 Sync Now
+            </button>
+          )}
+        </div>
+      )}
+
       {/* 🎉 POST-CHECKOUT SUCCESS NOTIFICATION BANNER */}
       {lastCompletedBill && (() => {
         const meta = extractKhataMeta(lastCompletedBill.order);
         const custPhone = lastCompletedBill.order.customerPhone || lastCompletedBill.order.userId?.phone || '';
         const isKhata = meta.scenario === 'FIRST_KHATA' || meta.scenario === 'REPEAT_KHATA';
+        const isPendingLocal = lastCompletedBill.order._offlineSyncStatus === 'pending' || String(lastCompletedBill.order._id || '').startsWith('pos_');
+        const billLabel = isPendingLocal
+          ? (lastCompletedBill.order.offlineRef || 'OFFLINE')
+          : `#${String(lastCompletedBill.order._id).slice(-5).toUpperCase()}`;
         return (
           <div style={{
             background: isKhata
@@ -1071,7 +1408,12 @@ export default function CounterPosTab({
           }}>
             <div>
               <div style={{ fontWeight: 900, color: isKhata ? '#92400e' : '#065f46', fontSize: '0.98rem', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
-                <span>✅ Bill #{String(lastCompletedBill.order._id).slice(-5).toUpperCase()} Saved • ₹{lastCompletedBill.order.totalAmount} ({lastCompletedBill.order.paymentMethod})</span>
+                <span>✅ Bill {billLabel} Saved • ₹{lastCompletedBill.order.totalAmount} ({lastCompletedBill.order.paymentMethod})</span>
+                {isPendingLocal && (
+                  <span style={{ background: '#f59e0b', color: '#fff', padding: '2px 8px', borderRadius: '999px', fontSize: '0.7rem', fontWeight: 900 }}>
+                    ⏳ Saved Locally (Syncing)
+                  </span>
+                )}
                 {meta.scenario === 'FIRST_KHATA' && (
                   <span style={{ background: '#7c3aed', color: '#fff', padding: '2px 8px', borderRadius: '999px', fontSize: '0.72rem', fontWeight: 900 }}>
                     🆕 FIRST KHATA ACCOUNT OPENED
@@ -1099,17 +1441,21 @@ export default function CounterPosTab({
                 </div>
               )}
               <div style={{ fontSize: '0.78rem', color: isKhata ? '#b45309' : '#047857', marginTop: '3px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                <span>
-                  Digital Web Bill:{' '}
-                  <a
-                    href={getPublicBillUrl(lastCompletedBill.order._id, shopData._id, shopData.pincode)}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ color: isKhata ? '#92400e' : '#047857', fontWeight: 800, textDecoration: 'underline' }}
-                  >
-                    {getPublicBillUrl(lastCompletedBill.order._id, shopData._id, shopData.pincode)}
-                  </a>
-                </span>
+                {isPendingLocal ? (
+                  <span>Web bill link &amp; WhatsApp auto-link will appear once synced to server. Print or Download PDF now!</span>
+                ) : (
+                  <span>
+                    Digital Web Bill:{' '}
+                    <a
+                      href={getPublicBillUrl(lastCompletedBill.order._id, shopData._id, shopData.pincode)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ color: isKhata ? '#92400e' : '#047857', fontWeight: 800, textDecoration: 'underline' }}
+                    >
+                      {getPublicBillUrl(lastCompletedBill.order._id, shopData._id, shopData.pincode)}
+                    </a>
+                  </span>
+                )}
                 {(isKhata || meta.scenario === 'PAID_WITH_OLD_KHATA') && onOpenKhataBook && custPhone && (
                   <button
                     type="button"
@@ -1392,9 +1738,29 @@ export default function CounterPosTab({
                           {p.name}
                         </div>
                       </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', fontSize: '0.74rem' }}>
-                        <span style={{ color: '#64748b' }}>{p.qnty || '1 unit'}</span>
-                        <span style={{ fontWeight: 900, color: '#15803d', fontSize: '0.86rem' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', fontSize: '0.74rem', gap: '4px' }}>
+                        <span style={{ color: '#64748b', display: 'flex', alignItems: 'center', gap: '4px', minWidth: 0 }}>
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.qnty || '1 unit'}</span>
+                          {(shopData?.inventoryMode === 'stock_count' || Number(inv.stockCount) > 0) && (() => {
+                            const sc = Number(inv.stockCount) || 0;
+                            const isZero = sc <= 0;
+                            const isLow = sc > 0 && sc <= 5;
+                            return (
+                              <span style={{
+                                padding: '1px 5px',
+                                borderRadius: '4px',
+                                fontSize: '0.64rem',
+                                fontWeight: 900,
+                                background: isZero ? '#fee2e2' : isLow ? '#fef3c7' : '#e0f2fe',
+                                color: isZero ? '#b91c1c' : isLow ? '#b45309' : '#0369a1',
+                                flexShrink: 0,
+                              }}>
+                                {isZero ? 'Out' : `${sc}`}
+                              </span>
+                            );
+                          })()}
+                        </span>
+                        <span style={{ fontWeight: 900, color: '#15803d', fontSize: '0.86rem', flexShrink: 0 }}>
                           ₹{price}
                           {mrp > price && (
                             <span style={{ color: '#94a3b8', textDecoration: 'line-through', fontSize: '0.66rem', marginLeft: '3px' }}>
@@ -1833,17 +2199,23 @@ export default function CounterPosTab({
                     {customerLookup.found ? (
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '4px' }}>
                         <span style={{ color: '#065f46', fontWeight: 800 }}>
-                          ⭐ Returning Customer: <strong>{customerLookup.user.name}</strong> • {customerLookup.pastOrdersCount} visits • 🪙 {customerLookup.user.coins} Coins
+                          ⭐ Returning Customer: <strong>{customerLookup.user?.name || customerLookup.khata?.customerName || 'Customer'}</strong> • {customerLookup.pastOrdersCount} visits • 🪙 {customerLookup.user?.coins || 0} Coins
                         </span>
-                        {coinConfig.enabled && shopData?.coinsRedeemEnabled !== false && customerLookup.user.coins >= (coinConfig.coinsPerRupee || 10) && (
-                          <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontWeight: 900, color: '#047857', background: '#fff', padding: '2px 6px', borderRadius: '6px', border: '1px solid #10b981' }}>
-                            <input
-                              type="checkbox"
-                              checked={redeemCoins}
-                              onChange={(e) => setRedeemCoins(e.target.checked)}
-                            />
-                            Use Coins (-₹{totals.coinDiscount})
-                          </label>
+                        {coinConfig.enabled && shopData?.coinsRedeemEnabled !== false && (customerLookup.user?.coins || 0) >= (coinConfig.coinsPerRupee || 10) && (
+                          isOnline ? (
+                            <label style={{ display: 'flex', alignItems: 'center', gap: '4px', cursor: 'pointer', fontWeight: 900, color: '#047857', background: '#fff', padding: '2px 6px', borderRadius: '6px', border: '1px solid #10b981' }}>
+                              <input
+                                type="checkbox"
+                                checked={redeemCoins}
+                                onChange={(e) => setRedeemCoins(e.target.checked)}
+                              />
+                              Use Coins (-₹{totals.coinDiscount})
+                            </label>
+                          ) : (
+                            <span style={{ fontSize: '0.68rem', color: '#92400e', fontWeight: 800 }}>
+                              📴 Offline: Coin redeem paused
+                            </span>
+                          )
                         )}
                       </div>
                     ) : (
@@ -2376,7 +2748,11 @@ export default function CounterPosTab({
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {filteredRecentBills.slice(0, recentBillsLimit).map((po) => {
-              const shortId = String(po._id || '').slice(-5).toUpperCase();
+              const isPendingSync = po._offlineSyncStatus === 'pending' || String(po._id || '').startsWith('pos_');
+              const isFailedSync = po._offlineSyncStatus === 'failed';
+              const shortId = isPendingSync
+                ? (po.offlineRef || 'LOCAL')
+                : String(po._id || '').slice(-5).toUpperCase();
               const custName = po.userId?.name || po.customerName || 'Walk-in Customer';
               const custPhone = po.userId?.phone || po.customerPhone || '';
               const itemCount = Array.isArray(po.items) ? po.items.reduce((s, i) => s + (Number(i?.qty) || 1), 0) : 0;
@@ -2440,6 +2816,15 @@ export default function CounterPosTab({
                           🚀 Converted
                         </span>
                       )}
+                      {isFailedSync ? (
+                        <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '0.68rem', fontWeight: 800, background: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5' }} title={po._offlineSyncError || 'Sync failed'}>
+                          ⚠️ Sync Failed
+                        </span>
+                      ) : isPendingSync ? (
+                        <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '0.68rem', fontWeight: 800, background: '#fef3c7', color: '#92400e', border: '1px solid #fcd34d' }}>
+                          ⏳ Pending Sync
+                        </span>
+                      ) : null}
                     </div>
                     <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '2px' }}>
                       👤 {custName} {custPhone ? `(${custPhone})` : ''} • {itemCount} units • {new Date(po.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ({new Date(po.createdAt).toLocaleDateString()})
@@ -2487,14 +2872,16 @@ export default function CounterPosTab({
                     >
                       📄 PDF Bill
                     </button>
-                    <a
-                      href={getPublicBillUrl(po._id, shopData._id, shopData.pincode)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', color: '#334155', fontWeight: 800, fontSize: '0.74rem', textDecoration: 'none' }}
-                    >
-                      🌐 Web Bill
-                    </a>
+                    {!isPendingSync && (
+                      <a
+                        href={getPublicBillUrl(po._id, shopData._id, shopData.pincode)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', background: '#ffffff', color: '#334155', fontWeight: 800, fontSize: '0.74rem', textDecoration: 'none' }}
+                      >
+                        🌐 Web Bill
+                      </a>
+                    )}
                     <button
                       type="button"
                       onClick={() => setPrintingOrder(po)}
@@ -2559,7 +2946,11 @@ export default function CounterPosTab({
               </div>
 
               <div style={{ fontSize: '0.74rem', borderBottom: '1px dashed #000', paddingBottom: '6px', marginBottom: '8px' }}>
-                <div>Bill #{String(printingOrder._id).slice(-5).toUpperCase()} ({printingOrder.paymentMethod})</div>
+                <div>
+                  Bill #{(printingOrder._offlineSyncStatus === 'pending' || String(printingOrder._id || '').startsWith('pos_'))
+                    ? (printingOrder.offlineRef || 'OFFLINE')
+                    : String(printingOrder._id || '').slice(-5).toUpperCase()} ({printingOrder.paymentMethod})
+                </div>
                 <div>Date: {new Date(printingOrder.createdAt).toLocaleString()}</div>
                 <div>Customer: {printingOrder.customerName || 'Walk-in'} {printingOrder.customerPhone ? `(${printingOrder.customerPhone})` : ''}</div>
               </div>

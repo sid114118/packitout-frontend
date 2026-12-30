@@ -11,7 +11,7 @@ export default function ShopProfileModal({ open, shop, onClose, onShopUpdated })
   const toast = useToast();
   const [form, setForm] = useState({
     name: '', ownerName: '', fullAddress: '', operatingHours: '',
-    upiId: '', fssai: '', gst: '', panNumber: '',
+    upiId: '', fssai: '', gst: '', panNumber: '', inventoryMode: 'manual',
     deliveryActive: false, deliveryMinOrder: 0, deliveryFee: 0, deliveryMaxDistanceKm: 3, deliveryEstimatedMins: 30,
   });
   const [saving, setSaving] = useState(false);
@@ -27,6 +27,7 @@ export default function ShopProfileModal({ open, shop, onClose, onShopUpdated })
       fssai: shop.fssai || '',
       gst: shop.gst || '',
       panNumber: shop.panNumber || '',
+      inventoryMode: shop.inventoryMode || 'manual',
       deliveryActive: Boolean(shop.deliveryActive),
       deliveryMinOrder: Number(shop.deliveryMinOrder) || 0,
       deliveryFee: Number(shop.deliveryFee) || 0,
@@ -99,6 +100,18 @@ export default function ShopProfileModal({ open, shop, onClose, onShopUpdated })
           <Field label="FSSAI" value={form.fssai} onChange={v => setForm({ ...form, fssai: v })} />
           <Field label="GST number" value={form.gst} onChange={v => setForm({ ...form, gst: v })} />
           <Field label="PAN number" value={form.panNumber} onChange={v => setForm({ ...form, panNumber: v })} />
+
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: '0.78rem', color: '#475569', fontWeight: 700, marginBottom: 4 }}>Inventory Mode</div>
+            <select
+              value={form.inventoryMode}
+              onChange={e => setForm({ ...form, inventoryMode: e.target.value })}
+              style={{ ...inputStyle, background: 'white' }}
+            >
+              <option value="manual">🟢 Manual (In Stock / Out of Stock switch)</option>
+              <option value="stock_count">📊 Auto Stock Count (Deduct on POS & Online Orders)</option>
+            </select>
+          </div>
 
           {/* 🛵 LOCAL HOME DELIVERY SETTINGS */}
           <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: 14, margin: '14px 0' }}>
