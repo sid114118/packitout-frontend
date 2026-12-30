@@ -49,9 +49,11 @@ export default function InventoryTab({
     setVisibleCount(30);
   }, [inventoryFilter, deferredInventorySearch]);
 
-  // States for Inline Price, Stock Count & MRP Editing
+  // States for Inline Price, Cost Price, Stock Count & MRP Editing
   const [editingId, setEditingId] = useState(null);
   const [tempPrice, setTempPrice] = useState("");
+  const [editingCostId, setEditingCostId] = useState(null);
+  const [tempPurchasePrice, setTempPurchasePrice] = useState("");
   const [editingStockId, setEditingStockId] = useState(null);
   const [tempStockCount, setTempStockCount] = useState("");
   const [isSavingInventoryMode, setIsSavingInventoryMode] = useState(false);
@@ -2454,6 +2456,72 @@ export default function InventoryTab({
                         <span style={{ fontWeight: '900', color: '#16a34a', fontSize: '1.1rem' }}>₹{item.sellingPrice}</span>
                         <button onClick={() => { setEditingId(item.product._id); setTempPrice(item.sellingPrice); }} style={{ background: 'none', border: 'none', color: '#3b82f6', fontSize: '0.8rem', cursor: 'pointer', fontWeight: '800', padding: 0, textDecoration: 'underline' }}>
                           Edit Price
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Inline Cost / Purchase Price Editor (for Daily Net Profit tracking) */}
+                    {editingCostId === item.product._id ? (
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '6px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.76rem', fontWeight: 800, color: '#334155' }}>Cost ₹:</span>
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={tempPurchasePrice}
+                          onChange={e => setTempPurchasePrice(e.target.value)}
+                          style={{ width: '74px', padding: '4px 7px', borderRadius: '6px', border: '2px solid #0d9488', outline: 'none', fontWeight: 'bold', fontSize: '0.82rem' }}
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const nextCost = Math.max(0, Math.round((Number(tempPurchasePrice) || 0) * 100) / 100);
+                            handleInventoryUpdate(item.product._id, item.sellingPrice, item.inStock, undefined, undefined, item.product, undefined, nextCost);
+                            setEditingCostId(null);
+                          }}
+                          style={{ padding: '4px 10px', backgroundColor: '#0d9488', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.76rem', cursor: 'pointer' }}
+                        >
+                          Save Cost
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCostId(null)}
+                          style={{ padding: '4px 8px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '0.76rem' }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '5px', flexWrap: 'wrap' }}>
+                        {(() => {
+                          const costNum = Number(item.purchasePrice) || 0;
+                          const sellNum = Number(item.sellingPrice) || 0;
+                          const marginRs = Math.round((sellNum - costNum) * 100) / 100;
+                          const marginPct = sellNum > 0 && costNum > 0 ? Math.round((marginRs / sellNum) * 100) : 0;
+                          return (
+                            <span style={{
+                              fontSize: '0.73rem',
+                              fontWeight: 800,
+                              padding: '2px 7px',
+                              borderRadius: '999px',
+                              backgroundColor: costNum > 0 ? '#f0fdfa' : '#f8fafc',
+                              color: costNum > 0 ? (marginRs >= 0 ? '#0f766e' : '#dc2626') : '#64748b',
+                              border: `1px solid ${costNum > 0 ? '#99f6e4' : '#e2e8f0'}`,
+                            }}>
+                              {costNum > 0 ? `💰 Cost: ₹${costNum} (${marginRs >= 0 ? '+' : ''}₹${marginRs} / ${marginPct}%)` : '💰 Cost: Not set'}
+                            </span>
+                          );
+                        })()}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCostId(item.product._id);
+                            setTempPurchasePrice(String(item.purchasePrice ?? ''));
+                          }}
+                          style={{ background: 'none', border: 'none', color: '#0d9488', fontSize: '0.74rem', cursor: 'pointer', fontWeight: '800', padding: 0, textDecoration: 'underline' }}
+                        >
+                          {Number(item.purchasePrice) > 0 ? 'Edit Cost' : '+ Set Cost'}
                         </button>
                       </div>
                     )}

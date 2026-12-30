@@ -3,7 +3,7 @@
 // scoped by shopId so multiple shop accounts on one browser never collide.
 
 const DB_NAME = 'zeepzy_pos_db_v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const SYNCED_BILL_RETENTION_MS = 14 * 24 * 60 * 60 * 1000; // keep 14 days locally
 
 let dbPromise = null;
@@ -78,6 +78,11 @@ function openPosDb() {
 
       if (!db.objectStoreNames.contains('sync_meta')) {
         db.createObjectStore('sync_meta', { keyPath: 'shopId' });
+      }
+
+      if (!db.objectStoreNames.contains('held_bills')) {
+        const heldStore = db.createObjectStore('held_bills', { keyPath: 'id' });
+        heldStore.createIndex('by_shop', 'shopId', { unique: false });
       }
     };
 
@@ -228,8 +233,10 @@ export async function savePosSnapshot(shopId, payload) {
         barcodeLower: String(item.barcode || '').trim().toLowerCase(),
         searchTags: Array.isArray(item.searchTags) ? item.searchTags : [],
         sellingPrice: Number(item.sellingPrice ?? item.mrp ?? 0),
+        purchasePrice: Number(item.purchasePrice) || 0,
         stockCount: adjustedStock,
         inStock: adjustedInStock,
+        isLocalBarcodeItem: Boolean(item.isLocalBarcodeItem),
       });
     }
 
@@ -302,13 +309,18 @@ export async function savePosSnapshot(shopId, payload) {
     }
   }
 
-  // 4. Update sync_meta
+  // 4. Update sync_meta (preserve local register updates if pending register action exists in outbox)
   const prevMeta = (await reqToPromise(metaStore.get(sid))) || {};
+  const hasPendingRegAction = outbox.some(j => j.type === 'CASH_REGISTER_ACTION');
   metaStore.put({
     shopId: sid,
     lastSyncAt: payload.serverTime || new Date().toISOString(),
     offlineSeqCounter: Number(prevMeta.offlineSeqCounter || 0),
     shopMeta: payload.shopMeta || prevMeta.shopMeta || null,
+    todayRegister: hasPendingRegAction
+      ? (prevMeta.todayRegister ?? payload.todayRegister ?? null)
+      : (payload.todayRegister !== undefined ? payload.todayRegister : (prevMeta.todayRegister ?? null)),
+    todayKhataCollections: payload.todayKhataCollections || prevMeta.todayKhataCollections || { cash: 0, upi: 0 },
   });
 
   await txDone(tx);
@@ -332,10 +344,13 @@ export async function getLocalInventory(shopId) {
         image: r.image,
         barcode: r.barcode,
         searchTags: r.searchTags || [],
+        isLocalBarcodeItem: Boolean(r.isLocalBarcodeItem),
       },
       sellingPrice: r.sellingPrice,
+      purchasePrice: Number(r.purchasePrice) || 0,
       stockCount: r.stockCount,
       inStock: r.inStock !== false,
+      isLocalBarcodeItem: Boolean(r.isLocalBarcodeItem),
     }));
   } catch {
     return [];
@@ -362,10 +377,13 @@ export async function findLocalByBarcode(shopId, rawCode) {
         image: r.image,
         barcode: r.barcode,
         searchTags: r.searchTags || [],
+        isLocalBarcodeItem: Boolean(r.isLocalBarcodeItem),
       },
       sellingPrice: r.sellingPrice,
+      purchasePrice: Number(r.purchasePrice) || 0,
       stockCount: r.stockCount,
       inStock: r.inStock !== false,
+      isLocalBarcodeItem: Boolean(r.isLocalBarcodeItem),
     };
   } catch {
     return null;
@@ -705,4 +723,250 @@ export async function retryFailedOutboxItems(shopId) {
     }
   }
   await txDone(tx);
+}
+
+// --- HELD / PARKED BILLS (F6) ---
+export async function getHeldBills(shopId) {
+  if (!shopId || !isPosDbSupported()) return [];
+  try {
+    const db = await openPosDb();
+    const tx = db.transaction('held_bills', 'readonly');
+    const rows = await reqToPromise(tx.objectStore('held_bills').index('by_shop').getAll(String(shopId)));
+    return (rows || []).sort((a, b) => (b.updatedAtMs || 0) - (a.updatedAtMs || 0));
+  } catch {
+    return [];
+  }
+}
+
+export async function saveHeldBill(shopId, heldBill) {
+  if (!shopId || !heldBill || !isPosDbSupported()) return null;
+  const sid = String(shopId);
+  const id = heldBill.id || generateClientId('hold');
+  const record = {
+    ...heldBill,
+    id,
+    shopId: sid,
+    updatedAtMs: Date.now(),
+  };
+  const db = await openPosDb();
+  const tx = db.transaction('held_bills', 'readwrite');
+  tx.objectStore('held_bills').put(record);
+  await txDone(tx);
+  return record;
+}
+
+export async function deleteHeldBill(heldId) {
+  if (!heldId || !isPosDbSupported()) return;
+  const db = await openPosDb();
+  const tx = db.transaction('held_bills', 'readwrite');
+  tx.objectStore('held_bills').delete(String(heldId));
+  await txDone(tx);
+}
+
+// --- LEARN-AS-YOU-BILL LOCAL CACHE + SYNC QUEUE ---
+export async function upsertLearnedItemLocal(shopId, item, { queueSync = false, learnPayload = null, clientMutationId = null } = {}) {
+  if (!shopId || !item?.productId || !isPosDbSupported()) return null;
+  const sid = String(shopId);
+  const pid = String(item.productId);
+  const db = await openPosDb();
+  const stores = queueSync ? ['inventory', 'sync_outbox'] : ['inventory'];
+  const tx = db.transaction(stores, 'readwrite');
+  const invStore = tx.objectStore('inventory');
+
+  invStore.put({
+    key: `${sid}::${pid}`,
+    shopId: sid,
+    productId: pid,
+    name: item.name || '',
+    brand: item.brand || '',
+    category: item.category || 'Grocery',
+    qnty: item.qnty || '1 unit',
+    mrp: Number(item.mrp || item.sellingPrice || 0),
+    emoji: item.emoji || '🛒',
+    image: item.image || '',
+    barcode: item.barcode || '',
+    barcodeLower: String(item.barcode || '').trim().toLowerCase(),
+    searchTags: Array.isArray(item.searchTags) ? item.searchTags : [],
+    sellingPrice: Number(item.sellingPrice ?? item.mrp ?? 0),
+    purchasePrice: Number(item.purchasePrice) || 0,
+    stockCount: Number(item.stockCount) || 0,
+    inStock: item.inStock !== false,
+    isLocalBarcodeItem: Boolean(item.isLocalBarcodeItem),
+  });
+
+  if (queueSync && learnPayload) {
+    const mutId = clientMutationId || generateClientId('learn');
+    tx.objectStore('sync_outbox').put({
+      clientMutationId: mutId,
+      shopId: sid,
+      type: 'LEARN_POS_ITEM',
+      status: 'pending',
+      retryCount: 0,
+      lastError: '',
+      createdAtMs: Date.now(),
+      tempProductId: pid,
+      payload: {
+        ...learnPayload,
+        clientMutationId: mutId,
+      },
+    });
+  }
+
+  await txDone(tx);
+  return item;
+}
+
+// --- POS RETURN / VOID LOCAL UPDATE + SYNC QUEUE ---
+export async function applyPosReturnLocal(shopId, {
+  clientMutationId,
+  order,
+  returnPayload,
+  returnedNow,
+  returnedItems,
+  inventoryMode = 'manual',
+}) {
+  if (!shopId || !order || !isPosDbSupported()) return null;
+  const sid = String(shopId);
+  const billKeyId = String(order.clientBillId || order._id || '');
+  const db = await openPosDb();
+  const tx = db.transaction(['local_bills', 'inventory', 'customers_khata', 'sync_outbox'], 'readwrite');
+  const billStore = tx.objectStore('local_bills');
+  const invStore = tx.objectStore('inventory');
+  const khataStore = tx.objectStore('customers_khata');
+  const outboxStore = tx.objectStore('sync_outbox');
+
+  const isVoid = returnPayload?.returnType === 'void';
+  const prevRetAmt = r2(order.posReturn?.returnedAmount || 0);
+  const totalRet = r2(prevRetAmt + Number(returnedNow || 0));
+  const isFull = isVoid || totalRet >= r2(Number(order.totalAmount || 0) - 0.01);
+
+  const updatedOrder = {
+    ...order,
+    status: isVoid ? 'Voided ❌' : order.status,
+    posReturn: {
+      status: isVoid ? 'void' : (isFull ? 'full' : 'partial'),
+      returnedAmount: totalRet,
+      refundMode: returnPayload?.refundMode || 'CASH',
+      reason: returnPayload?.reason || '',
+      returnedAt: new Date().toISOString(),
+      returnedItems: [...(order.posReturn?.returnedItems || []), ...(returnedItems || [])],
+    },
+  };
+
+  if (billKeyId) {
+    const existingRow = await reqToPromise(billStore.get(`${sid}::${billKeyId}`));
+    billStore.put({
+      key: `${sid}::${billKeyId}`,
+      shopId: sid,
+      clientBillId: billKeyId,
+      createdAtMs: existingRow?.createdAtMs || (order.createdAt ? new Date(order.createdAt).getTime() : Date.now()),
+      syncStatus: existingRow?.syncStatus || 'synced',
+      order: updatedOrder,
+    });
+  }
+
+  const inventoryUpdates = [];
+  const isStockMode = inventoryMode === 'stock_count';
+  for (const ri of returnedItems || []) {
+    if (!ri?.productId) continue;
+    const pid = String(ri.productId);
+    const invRow = await reqToPromise(invStore.get(`${sid}::${pid}`));
+    if (invRow) {
+      const nextCount = r3((Number(invRow.stockCount) || 0) + (Number(ri.qty) || 0));
+      invRow.stockCount = nextCount;
+      if (isStockMode && nextCount > 0) invRow.inStock = true;
+      invStore.put(invRow);
+      inventoryUpdates.push({ productId: pid, stockCount: nextCount, inStock: invRow.inStock !== false });
+    }
+  }
+
+  const cleanPhone = String(order.customerPhone || order.userId?.phone || '').replace(/\D/g, '').slice(-10);
+  if (cleanPhone && (returnPayload?.refundMode === 'KHATA_ADJUST' || order.paymentMethod === 'KHATA') && returnedNow > 0) {
+    const khataKey = `${sid}::${cleanPhone}`;
+    const kAcc = await reqToPromise(khataStore.get(khataKey));
+    if (kAcc && r2(kAcc.currentBalance) > 0) {
+      const newBal = Math.max(0, r2(kAcc.currentBalance - Number(returnedNow)));
+      kAcc.currentBalance = newBal;
+      kAcc.totalSettled = r2((kAcc.totalSettled || 0) + Number(returnedNow));
+      khataStore.put(kAcc);
+    }
+  }
+
+  outboxStore.put({
+    clientMutationId,
+    shopId: sid,
+    type: 'POS_BILL_RETURN',
+    status: 'pending',
+    retryCount: 0,
+    lastError: '',
+    createdAtMs: Date.now(),
+    targetOrderId: String(order._id || order.clientBillId || ''),
+    payload: {
+      ...returnPayload,
+      clientMutationId,
+    },
+  });
+
+  await txDone(tx);
+  return { order: updatedOrder, inventoryUpdates };
+}
+
+// --- CASH REGISTER & PETTY EXPENSE OFFLINE HELPERS ---
+export async function saveLocalRegisterState(shopId, todayRegister, todayKhataCollections = null) {
+  if (!shopId || !isPosDbSupported()) return;
+  const sid = String(shopId);
+  const db = await openPosDb();
+  const tx = db.transaction('sync_meta', 'readwrite');
+  const metaStore = tx.objectStore('sync_meta');
+  const prevMeta = (await reqToPromise(metaStore.get(sid))) || { shopId: sid, offlineSeqCounter: 0 };
+  metaStore.put({
+    ...prevMeta,
+    shopId: sid,
+    todayRegister: todayRegister !== undefined ? todayRegister : prevMeta.todayRegister,
+    todayKhataCollections: todayKhataCollections || prevMeta.todayKhataCollections || { cash: 0, upi: 0 },
+  });
+  await txDone(tx);
+}
+
+export async function queueCashRegisterActionLocal(shopId, {
+  clientMutationId,
+  endpointPath,
+  method = 'POST',
+  payload = {},
+  updatedRegister = null,
+}) {
+  if (!shopId || !isPosDbSupported()) return null;
+  const sid = String(shopId);
+  const mutId = clientMutationId || generateClientId('reg');
+  const db = await openPosDb();
+  const tx = db.transaction(['sync_meta', 'sync_outbox'], 'readwrite');
+  const metaStore = tx.objectStore('sync_meta');
+  const prevMeta = (await reqToPromise(metaStore.get(sid))) || { shopId: sid, offlineSeqCounter: 0 };
+
+  if (updatedRegister) {
+    metaStore.put({
+      ...prevMeta,
+      shopId: sid,
+      todayRegister: updatedRegister,
+    });
+  }
+
+  tx.objectStore('sync_outbox').put({
+    clientMutationId: mutId,
+    shopId: sid,
+    type: 'CASH_REGISTER_ACTION',
+    status: 'pending',
+    retryCount: 0,
+    lastError: '',
+    createdAtMs: Date.now(),
+    endpointPath,
+    method,
+    payload: {
+      ...payload,
+      clientMutationId: mutId,
+    },
+  });
+
+  await txDone(tx);
+  return { todayRegister: updatedRegister, clientMutationId: mutId };
 }

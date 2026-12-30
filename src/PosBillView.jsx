@@ -288,7 +288,7 @@ export default function PosBillView({ orderId, onSetCartAndGo, onGoToShopStore }
 
             <div style={{ textAlign: 'right', flexShrink: 0 }}>
               <div style={{ background: 'rgba(255,255,255,0.18)', padding: '6px 12px', borderRadius: '10px', fontWeight: 900, fontSize: '0.95rem', letterSpacing: '0.5px' }}>
-                #{bill.shortId}
+                {bill.invoiceNumber ? bill.invoiceNumber : `#${bill.shortId}`}
               </div>
               <div style={{ fontSize: '0.7rem', color: '#d1fae5', marginTop: '4px', fontWeight: 700 }}>
                 {bill.orderSource === 'POS' ? '⚡ Counter POS' : '🛒 Online Order'}

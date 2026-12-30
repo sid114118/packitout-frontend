@@ -130,7 +130,7 @@ export default function MyKhataModal({ open, onClose, user, onKhataUpdated }) {
       return list.filter((t) => t.type === 'CREDIT_BILL' || t.type === 'MANUAL_CREDIT');
     }
     if (txFilter === 'PAYMENTS') {
-      return list.filter((t) => t.type === 'PAYMENT_CASH' || t.type === 'PAYMENT_UPI');
+      return list.filter((t) => t.type === 'PAYMENT_CASH' || t.type === 'PAYMENT_UPI' || t.type === 'RETURN_CREDIT');
     }
     return list;
   }, [enrichedPassbook, txFilter]);
@@ -593,9 +593,11 @@ export default function MyKhataModal({ open, onClose, user, onKhataUpdated }) {
                                         ? `🧾 Store Bill #${String(linkedOrder?._id || '').slice(-5).toUpperCase()}`
                                         : tx.type === 'MANUAL_CREDIT'
                                           ? '📝 Opening / Manual Credit'
-                                          : tx.type === 'PAYMENT_UPI'
-                                            ? '📱 UPI Paid'
-                                            : '💵 Cash Paid'}
+                                          : tx.type === 'RETURN_CREDIT'
+                                            ? '↩️ Bill Return Adjustment'
+                                            : tx.type === 'PAYMENT_UPI'
+                                              ? '📱 UPI Paid'
+                                              : '💵 Cash Paid'}
                                     </span>
                                     {isFirstEntry && isCredit && (
                                       <span style={{ background: '#7c3aed', color: '#fff', padding: '1px 6px', borderRadius: '999px', fontSize: '0.62rem', fontWeight: 900 }}>

@@ -10,6 +10,8 @@ import {
   markOutboxItemSynced,
   markOutboxItemFailed,
   retryFailedOutboxItems,
+  upsertLearnedItemLocal,
+  saveLocalRegisterState,
 } from './posDb.js';
 
 const inFlightByShop = new Map();
@@ -166,6 +168,118 @@ export async function flushPosOutbox(shopData, { retryFailed = false } = {}) {
             networkError = true;
             break;
           }
+        } else if (job.type === 'LEARN_POS_ITEM') {
+          const res = await fetchWithTimeout(
+            shopData,
+            `/shops/${shopId}/pos-learn-item`,
+            {
+              method: 'POST',
+              body: JSON.stringify(job.payload),
+            },
+            12000
+          );
+
+          if (res.status === 401) {
+            authExpired = true;
+            break;
+          }
+
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.success) {
+            if (data.item) {
+              await upsertLearnedItemLocal(shopId, data.item, { queueSync: false });
+            }
+            await markOutboxItemSynced(shopId, job.clientMutationId, null);
+            syncedCount += 1;
+            emitPosSyncEvent({
+              shopId,
+              itemSynced: true,
+              type: 'LEARN_POS_ITEM',
+              clientMutationId: job.clientMutationId,
+              item: data.item,
+              tempProductId: job.tempProductId,
+            });
+          } else if (res.status >= 400 && res.status < 500) {
+            await markOutboxItemFailed(shopId, job.clientMutationId, data?.error || `Rejected (${res.status})`, true);
+          } else {
+            await markOutboxItemFailed(shopId, job.clientMutationId, data?.error || `Server error (${res.status})`, false);
+            networkError = true;
+            break;
+          }
+        } else if (job.type === 'POS_BILL_RETURN') {
+          const res = await fetchWithTimeout(
+            shopData,
+            `/shops/${shopId}/pos-bills/${encodeURIComponent(job.targetOrderId)}/return`,
+            {
+              method: 'POST',
+              body: JSON.stringify(job.payload),
+            },
+            12000
+          );
+
+          if (res.status === 401) {
+            authExpired = true;
+            break;
+          }
+
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.success) {
+            await markOutboxItemSynced(shopId, job.clientMutationId, data.order || null);
+            syncedCount += 1;
+            emitPosSyncEvent({
+              shopId,
+              itemSynced: true,
+              type: 'POS_BILL_RETURN',
+              clientMutationId: job.clientMutationId,
+              order: data.order,
+              inventoryUpdates: data.inventoryUpdates,
+              khataAccount: data.khataAccount,
+            });
+          } else if (res.status >= 400 && res.status < 500) {
+            await markOutboxItemFailed(shopId, job.clientMutationId, data?.error || `Rejected (${res.status})`, true);
+          } else {
+            await markOutboxItemFailed(shopId, job.clientMutationId, data?.error || `Server error (${res.status})`, false);
+            networkError = true;
+            break;
+          }
+        } else if (job.type === 'CASH_REGISTER_ACTION') {
+          const res = await fetchWithTimeout(
+            shopData,
+            `/shops/${shopId}${job.endpointPath}`,
+            {
+              method: job.method || 'POST',
+              body: JSON.stringify(job.payload || {}),
+            },
+            12000
+          );
+
+          if (res.status === 401) {
+            authExpired = true;
+            break;
+          }
+
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.success) {
+            if (data.session) {
+              await saveLocalRegisterState(shopId, data.session, data.todayKhataCollections || null);
+            }
+            await markOutboxItemSynced(shopId, job.clientMutationId, null);
+            syncedCount += 1;
+            emitPosSyncEvent({
+              shopId,
+              itemSynced: true,
+              type: 'CASH_REGISTER_ACTION',
+              clientMutationId: job.clientMutationId,
+              todayRegister: data.session || null,
+              todayKhataCollections: data.todayKhataCollections || null,
+            });
+          } else if (res.status >= 400 && res.status < 500) {
+            await markOutboxItemFailed(shopId, job.clientMutationId, data?.error || `Rejected (${res.status})`, true);
+          } else {
+            await markOutboxItemFailed(shopId, job.clientMutationId, data?.error || `Server error (${res.status})`, false);
+            networkError = true;
+            break;
+          }
         }
       } catch (err) {
         await markOutboxItemFailed(shopId, job.clientMutationId, err?.message || 'Network timeout', false);
@@ -236,6 +350,9 @@ export async function syncShopPosBootstrap(shopData) {
       pendingCount: summary.pendingCount,
       failedCount: summary.failedCount,
       lastSyncAt: payload.serverTime,
+      shopMeta: payload.shopMeta || null,
+      todayRegister: payload.todayRegister !== undefined ? payload.todayRegister : undefined,
+      todayKhataCollections: payload.todayKhataCollections || null,
     });
     return payload;
   } catch {

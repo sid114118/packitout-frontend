@@ -53,6 +53,7 @@ const toSlimInventoryItem = (item) => ({
       : {}),
   },
   sellingPrice: item?.sellingPrice,
+  purchasePrice: item?.purchasePrice ?? 0,
   stockCount: item?.stockCount ?? 0,
   inStock: item?.inStock,
   isFeatured: item?.isFeatured,
@@ -164,6 +165,14 @@ export default function ShopDashboard({ user, onExit }) {
     idbSupported: isPosDbSupported(),
     swUpdateReg: null,
   }));
+  const [posMetaState, setPosMetaState] = useState({
+    todayRegister: null,
+    todayKhataCollections: { cash: 0, upi: 0 },
+    posStaff: [],
+    ownerPinSet: false,
+    ownerPosPinHash: '',
+    posInvoiceConfig: null,
+  });
 
   const handleManualPosSync = async ({ retryFailed = true } = {}) => {
     if (!shopData?._id) return;
@@ -404,6 +413,17 @@ export default function ShopDashboard({ user, onExit }) {
         failedCount: outbox.failedCount,
         lastSyncAt: meta?.lastSyncAt || prev.lastSyncAt,
       }));
+
+      if (meta) {
+        setPosMetaState(prev => ({
+          todayRegister: meta.todayRegister !== undefined ? meta.todayRegister : prev.todayRegister,
+          todayKhataCollections: meta.todayKhataCollections || prev.todayKhataCollections,
+          posStaff: meta.shopMeta?.posStaff || prev.posStaff,
+          ownerPinSet: meta.shopMeta?.ownerPinSet !== undefined ? Boolean(meta.shopMeta.ownerPinSet) : prev.ownerPinSet,
+          ownerPosPinHash: meta.shopMeta?.ownerPosPinHash !== undefined ? meta.shopMeta.ownerPosPinHash : prev.ownerPosPinHash,
+          posInvoiceConfig: meta.shopMeta?.posInvoiceConfig || prev.posInvoiceConfig,
+        }));
+      }
     };
 
     hydrateFromLocalDb();
@@ -444,6 +464,73 @@ export default function ShopDashboard({ user, onExit }) {
         fetchKhataSummary();
         fetchOrders();
         setKhataRefreshSignal(s => s + 1);
+      } else if (detail?.itemSynced && detail?.type === 'POS_BILL_RETURN' && detail?.order) {
+        setOrders(prev => prev.map(o =>
+          (String(o?._id) === String(detail.order._id) || (detail.order.clientBillId && o?.clientBillId === detail.order.clientBillId))
+            ? detail.order
+            : o
+        ));
+        if (Array.isArray(detail.inventoryUpdates) && detail.inventoryUpdates.length > 0) {
+          const patchMap = new Map(detail.inventoryUpdates.map(u => [String(u.productId), u]));
+          setShopData(prev => {
+            const nextInv = (prev?.inventory || []).map(item => {
+              const pid = String(item?.product?._id || item?.product || '');
+              const upd = patchMap.get(pid);
+              return upd ? { ...item, stockCount: upd.stockCount, inStock: upd.inStock } : item;
+            });
+            cacheSlimInventory(prev?._id, nextInv);
+            return { ...prev, inventory: nextInv };
+          });
+        }
+        fetchKhataSummary();
+        setKhataRefreshSignal(s => s + 1);
+      } else if (detail?.itemSynced && detail?.type === 'LEARN_POS_ITEM' && detail?.item) {
+        const it = detail.item;
+        setShopData(prev => {
+          const inv = prev?.inventory || [];
+          const filtered = inv.filter(x => {
+            const pid = String(x?.product?._id || x?.product || '');
+            return pid !== String(it.productId) && (!detail.tempProductId || pid !== String(detail.tempProductId));
+          });
+          const nextInv = [{
+            product: {
+              _id: it.productId,
+              name: it.name,
+              brand: it.brand || '',
+              category: it.category || '',
+              qnty: it.qnty || '1 unit',
+              mrp: it.mrp,
+              emoji: it.emoji || '🛒',
+              image: it.image || '',
+              barcode: it.barcode,
+              isLocalBarcodeItem: Boolean(it.isLocalBarcodeItem),
+            },
+            sellingPrice: it.sellingPrice,
+            purchasePrice: Number(it.purchasePrice) || 0,
+            stockCount: it.stockCount,
+            inStock: it.inStock !== false,
+            isLocalBarcodeItem: Boolean(it.isLocalBarcodeItem),
+          }, ...filtered];
+          cacheSlimInventory(prev?._id, nextInv);
+          return { ...prev, inventory: nextInv };
+        });
+      } else if (detail?.itemSynced && detail?.type === 'CASH_REGISTER_ACTION') {
+        setPosMetaState(prev => ({
+          ...prev,
+          ...(detail.todayRegister ? { todayRegister: detail.todayRegister } : {}),
+          ...(detail.todayKhataCollections ? { todayKhataCollections: detail.todayKhataCollections } : {}),
+        }));
+      }
+
+      if (detail?.bootstrapped) {
+        setPosMetaState(prev => ({
+          todayRegister: detail.todayRegister !== undefined ? detail.todayRegister : prev.todayRegister,
+          todayKhataCollections: detail.todayKhataCollections || prev.todayKhataCollections,
+          posStaff: detail.shopMeta?.posStaff || prev.posStaff,
+          ownerPinSet: detail.shopMeta?.ownerPinSet !== undefined ? Boolean(detail.shopMeta.ownerPinSet) : prev.ownerPinSet,
+          ownerPosPinHash: detail.shopMeta?.ownerPosPinHash !== undefined ? detail.shopMeta.ownerPosPinHash : prev.ownerPosPinHash,
+          posInvoiceConfig: detail.shopMeta?.posInvoiceConfig || prev.posInvoiceConfig,
+        }));
       }
 
       setPosSyncState(prev => ({
@@ -624,10 +711,12 @@ export default function ShopDashboard({ user, onExit }) {
     }
   };
 
-  const handleInventoryUpdate = async (productId, sellingPrice, inStock = true, isFeatured = undefined, featuredRank = undefined, productDoc = null, stockCount = undefined) => {
+  const handleInventoryUpdate = async (productId, sellingPrice, inStock = true, isFeatured = undefined, featuredRank = undefined, productDoc = null, stockCount = undefined, purchasePrice = undefined) => {
     const isStockMode = shopData?.inventoryMode === 'stock_count';
     const hasStockVal = stockCount !== undefined && stockCount !== null && stockCount !== '' && Number.isFinite(Number(stockCount));
     const parsedStock = hasStockVal ? Math.max(0, Math.round(Number(stockCount) * 1000) / 1000) : undefined;
+    const hasCostVal = purchasePrice !== undefined && purchasePrice !== null && purchasePrice !== '' && Number.isFinite(Number(purchasePrice));
+    const parsedCost = hasCostVal ? Math.max(0, Math.round(Number(purchasePrice) * 100) / 100) : undefined;
     const effectiveInStock = (isStockMode && hasStockVal) ? (parsedStock > 0 ? Boolean(inStock) : false) : Boolean(inStock);
 
     // ⚡ OPTIMISTIC UI: Update existing item OR insert newly added item instantly in memory!
@@ -643,6 +732,7 @@ export default function ShopDashboard({ user, onExit }) {
             sellingPrice: Number(sellingPrice),
             inStock: effectiveInStock,
             ...(hasStockVal ? { stockCount: parsedStock } : {}),
+            ...(hasCostVal ? { purchasePrice: parsedCost } : {}),
             ...(isFeatured !== undefined ? { isFeatured: Boolean(isFeatured) } : {}),
             ...(featuredRank !== undefined ? { featuredRank: Number(featuredRank) } : {}),
           };
@@ -655,6 +745,7 @@ export default function ShopDashboard({ user, onExit }) {
           updatedInv.unshift({
             product: resolvedProduct,
             sellingPrice: Number(sellingPrice),
+            purchasePrice: hasCostVal ? parsedCost : 0,
             stockCount: hasStockVal ? parsedStock : 0,
             inStock: effectiveInStock,
             isFeatured: Boolean(isFeatured),
@@ -669,6 +760,7 @@ export default function ShopDashboard({ user, onExit }) {
     try {
       const payload = { productId, sellingPrice: Number(sellingPrice), inStock: effectiveInStock };
       if (hasStockVal) payload.stockCount = parsedStock;
+      if (hasCostVal) payload.purchasePrice = parsedCost;
       if (isFeatured !== undefined) payload.isFeatured = isFeatured;
       if (featuredRank !== undefined) payload.featuredRank = Number(featuredRank);
 
@@ -1166,6 +1258,8 @@ export default function ShopDashboard({ user, onExit }) {
             khataSummary={khataSummary}
             posSyncState={posSyncState}
             onManualSync={handleManualPosSync}
+            posMetaState={posMetaState}
+            onUpdatePosMetaState={(patch) => setPosMetaState(prev => ({ ...prev, ...patch }))}
             onOpenKhataBook={(phone = '') => {
               setKhataFocusPhone(phone || '');
               setActiveTab("khata");
@@ -1196,6 +1290,61 @@ export default function ShopDashboard({ user, onExit }) {
                 });
               }
               if (createdOrder) setOrders(prev => [createdOrder, ...prev]);
+            }}
+            onBillReturned={(returnedOrder, inventoryUpdates) => {
+              if (returnedOrder) {
+                setOrders(prev => prev.map(o =>
+                  (String(o?._id) === String(returnedOrder._id) || (returnedOrder.clientBillId && o?.clientBillId === returnedOrder.clientBillId))
+                    ? returnedOrder
+                    : o
+                ));
+              }
+              if (Array.isArray(inventoryUpdates) && inventoryUpdates.length > 0) {
+                const patchMap = new Map(inventoryUpdates.map(u => [String(u.productId), u]));
+                setShopData(prev => {
+                  const nextInv = (prev?.inventory || []).map(item => {
+                    const pid = String(item?.product?._id || item?.product || '');
+                    const upd = patchMap.get(pid);
+                    return upd ? { ...item, stockCount: upd.stockCount, inStock: upd.inStock } : item;
+                  });
+                  cacheSlimInventory(prev?._id, nextInv);
+                  return { ...prev, inventory: nextInv };
+                });
+              }
+              fetchKhataSummary();
+              setKhataRefreshSignal(s => s + 1);
+            }}
+            onItemLearned={(learnedItem) => {
+              if (!learnedItem?.productId) return;
+              setShopData(prev => {
+                const inv = prev?.inventory || [];
+                const pid = String(learnedItem.productId);
+                const exists = inv.some(x => String(x?.product?._id || x?.product || '') === pid);
+                const newEntry = {
+                  product: {
+                    _id: pid,
+                    name: learnedItem.name,
+                    brand: learnedItem.brand || '',
+                    category: learnedItem.category || '',
+                    qnty: learnedItem.qnty || '1 unit',
+                    mrp: learnedItem.mrp,
+                    emoji: learnedItem.emoji || '🛒',
+                    image: learnedItem.image || '',
+                    barcode: learnedItem.barcode,
+                    isLocalBarcodeItem: Boolean(learnedItem.isLocalBarcodeItem),
+                  },
+                  sellingPrice: learnedItem.sellingPrice,
+                  purchasePrice: Number(learnedItem.purchasePrice) || 0,
+                  stockCount: learnedItem.stockCount,
+                  inStock: learnedItem.inStock !== false,
+                  isLocalBarcodeItem: Boolean(learnedItem.isLocalBarcodeItem),
+                };
+                const nextInv = exists
+                  ? inv.map(x => String(x?.product?._id || x?.product || '') === pid ? newEntry : x)
+                  : [newEntry, ...inv];
+                cacheSlimInventory(prev?._id, nextInv);
+                return { ...prev, inventory: nextInv };
+              });
             }}
           />
         )}

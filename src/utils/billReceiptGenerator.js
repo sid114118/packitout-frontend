@@ -148,7 +148,8 @@ export function extractKhataMeta(order) {
  */
 export async function createReceiptPdfFile(order, shopData) {
   const shop = resolveShop(order, shopData);
-  const shortId = String(order?._id || '').slice(-5).toUpperCase() || 'POS';
+  const shortId = order?.invoiceNumber || String(order?._id || '').slice(-5).toUpperCase() || 'POS';
+  const fileSafeId = String(shortId).replace(/[^a-zA-Z0-9_-]/g, '_');
   const shopName = shop?.name || 'Local Store';
   const shopAddress = shop?.fullAddress || '';
   const shopPhone = shop?.phone || '';
@@ -178,7 +179,7 @@ export async function createReceiptPdfFile(order, shopData) {
 
   const storefrontUrl = getShopStorefrontUrl(shopId, shopPincode);
   const publicBillUrl = getPublicBillUrl(order?._id, shopId, shopPincode);
-  const safeFilename = `Bill_${shortId}_${(shopName || 'Store').replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
+  const safeFilename = `Bill_${fileSafeId}_${(shopName || 'Store').replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
 
   // 1. Dynamic continuous roll height calculation
   let estHeight = 88; // Base header, customer meta, totals box, footer
@@ -256,7 +257,7 @@ export async function createReceiptPdfFile(order, shopData) {
   pdf.setFont('helvetica', 'bold');
   pdf.setFontSize(8.2);
   pdf.setTextColor(15, 23, 42);
-  pdf.text(`BILL #${shortId}`, 5, y);
+  pdf.text(order?.invoiceNumber ? `BILL ${shortId}` : `BILL #${shortId}`, 5, y);
 
   if (khata.addedDue > 0) {
     if (isPaid) {
@@ -610,7 +611,7 @@ async function dispatchPdfViaWhatsApp({ pdfRes, cleanPhone, shareTitle, captionT
  */
 export function buildWhatsAppBillTextMessage(order, shopData) {
   const shop = resolveShop(order, shopData);
-  const shortId = String(order?._id || '').slice(-5).toUpperCase() || 'POS';
+  const shortId = order?.invoiceNumber || String(order?._id || '').slice(-5).toUpperCase() || 'POS';
   const shopName = shop?.name || 'Local Store';
   const customerName = order?.customerName || order?.userId?.name || 'Customer';
   const total = Number(order?.totalAmount || 0);
@@ -681,7 +682,7 @@ export async function sendBillToCustomerWhatsApp(order, shopData, { toast = null
   const shop = resolveShop(order, shopData);
   const cleanPhone = toWhatsAppPhone(order?.customerPhone || order?.userId?.phone);
   const captionText = buildWhatsAppBillTextMessage(order, shop);
-  const shortId = String(order?._id || '').slice(-5).toUpperCase() || 'POS';
+  const shortId = order?.invoiceNumber || String(order?._id || '').slice(-5).toUpperCase() || 'POS';
 
   // If customer's phone number is known, immediately open WhatsApp directly with their number and PDF bill
   if (cleanPhone) {

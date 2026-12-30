@@ -27,8 +27,16 @@ import {
   getLocalBills,
   saveOfflineBillLocal,
   queueKhataPaymentLocal,
+  getHeldBills,
+  saveHeldBill,
+  deleteHeldBill,
+  upsertLearnedItemLocal,
+  applyPosReturnLocal,
+  saveLocalRegisterState,
+  queueCashRegisterActionLocal,
 } from '../../utils/posDb.js';
 import { flushPosOutbox, onPosSyncEvent } from '../../utils/posSync.js';
+import { hashPosPinLocal, getIstDateKeyClient } from '../../utils/posPin.js';
 
 const LOOSE_PRESETS = [
   { label: '🍬 Sugar (Chini)', name: 'Loose Sugar (Chini)', qnty: '1 kg', emoji: '🍬', defaultPrice: 44 },
@@ -62,6 +70,10 @@ export default function CounterPosTab({
   onKhataChanged = null,
   posSyncState = null,
   onManualSync = null,
+  onBillReturned = null,
+  onItemLearned = null,
+  posMetaState = null,
+  onUpdatePosMetaState = null,
 }) {
   const toast = useToast();
   const { config: coinConfig } = useCoinConfig();
@@ -113,9 +125,116 @@ export default function CounterPosTab({
   const [recentBillsFilter, setRecentBillsFilter] = useState('ALL'); // ALL | CASH | UPI | KHATA | CONVERTED
   const [recentBillsLimit, setRecentBillsLimit] = useState(15);
 
-  // --- LOCAL-FIRST INDEXEDDB FALLBACKS ---
+  // --- LOCAL-FIRST INDEXEDDB FALLBACKS & BATCH 3A STATES ---
   const [localInventoryFallback, setLocalInventoryFallback] = useState([]);
   const [localBillsCache, setLocalBillsCache] = useState([]);
+  const [heldBills, setHeldBills] = useState([]);
+  const [learnModal, setLearnModal] = useState(null); // { barcode, name, qnty, sellingPrice, mrp, stockCount, brand, category, submitToAdmin }
+  const [isSavingLearnedItem, setIsSavingLearnedItem] = useState(false);
+  const [returnTargetOrder, setReturnTargetOrder] = useState(null);
+  const [returnType, setReturnType] = useState('partial'); // 'partial' | 'void'
+  const [returnQtyMap, setReturnQtyMap] = useState({});
+  const [returnRefundMode, setReturnRefundMode] = useState('CASH'); // 'CASH' | 'UPI' | 'KHATA_ADJUST'
+  const [returnReason, setReturnReason] = useState('');
+  const [isProcessingReturn, setIsProcessingReturn] = useState(false);
+
+  // --- BATCH 3B: CASH REGISTER (Z-REPORT) & PETTY EXPENSES ---
+  const [showRegisterModal, setShowRegisterModal] = useState(false);
+  const [registerModalTab, setRegisterModalTab] = useState('today'); // 'today' | 'history'
+  const [registerHistory, setRegisterHistory] = useState([]);
+  const [openingCashInput, setOpeningCashInput] = useState('');
+  const [expenseForm, setExpenseForm] = useState({ title: '', category: 'Tea / Snacks', amount: '', paymentMode: 'CASH' });
+  const [closingCashInput, setClosingCashInput] = useState('');
+  const [closingNotes, setClosingNotes] = useState('');
+  const [isSavingRegister, setIsSavingRegister] = useState(false);
+
+  // --- BATCH 3B: CASHIER / STAFF PINs & OWNER CONTROLS ---
+  const [activeCashier, setActiveCashier] = useState(() => {
+    try {
+      const saved = sessionStorage.getItem(`pos_active_cashier_${shopData?._id}`);
+      return saved ? JSON.parse(saved) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [showStaffModal, setShowStaffModal] = useState(false);
+  const [staffModalTab, setStaffModalTab] = useState('switch'); // 'switch' | 'manage'
+  const [switchTarget, setSwitchTarget] = useState(null); // null or { _id, name, role, pinHash } or 'OWNER'
+  const [switchPinInput, setSwitchPinInput] = useState('');
+  const [ownerPinForm, setOwnerPinForm] = useState({ currentPin: '', newPin: '' });
+  const [newStaffForm, setNewStaffForm] = useState({
+    name: '',
+    role: 'CASHIER',
+    pin: '',
+    ownerPin: '',
+    maxDiscountAmount: '100',
+    canEditPrice: false,
+    canVoidOrReturn: false,
+    canViewProfit: false,
+    canCloseRegister: false,
+  });
+  const [isSavingStaff, setIsSavingStaff] = useState(false);
+  const [ownerOverridePrompt, setOwnerOverridePrompt] = useState(null); // { title, pin, onSuccess }
+  const [sessionOverrideUntilBill, setSessionOverrideUntilBill] = useState(false);
+
+  const posStaffList = Array.isArray(posMetaState?.posStaff) ? posMetaState.posStaff : [];
+  const ownerPinSet = Boolean(posMetaState?.ownerPinSet && posMetaState?.ownerPosPinHash);
+  const ownerPosPinHash = posMetaState?.ownerPosPinHash || '';
+  const todayRegister = posMetaState?.todayRegister || null;
+  const todayKhataCollections = posMetaState?.todayKhataCollections || { cash: 0, upi: 0 };
+
+  // Keep activeCashier synced with server permissions if modified by Owner
+  const resolvedActiveStaff = useMemo(() => {
+    if (!activeCashier?._id) return null;
+    const match = posStaffList.find(s => String(s._id) === String(activeCashier._id));
+    return match && match.isActive !== false ? match : activeCashier;
+  }, [activeCashier, posStaffList]);
+
+  const isOwnerMode = !resolvedActiveStaff;
+  const effectivePerms = useMemo(() => {
+    if (!resolvedActiveStaff || sessionOverrideUntilBill) {
+      return {
+        cashierName: resolvedActiveStaff ? resolvedActiveStaff.name : 'Owner',
+        cashierId: resolvedActiveStaff ? String(resolvedActiveStaff._id) : 'owner',
+        role: resolvedActiveStaff ? resolvedActiveStaff.role : 'OWNER',
+        maxDiscountAmount: Infinity,
+        canEditPrice: true,
+        canVoidOrReturn: true,
+        canViewProfit: isOwnerMode || Boolean(resolvedActiveStaff?.canViewProfit),
+        canCloseRegister: isOwnerMode || Boolean(resolvedActiveStaff?.canCloseRegister),
+      };
+    }
+    return {
+      cashierName: resolvedActiveStaff.name || 'Cashier',
+      cashierId: String(resolvedActiveStaff._id),
+      role: resolvedActiveStaff.role || 'CASHIER',
+      maxDiscountAmount: Number(resolvedActiveStaff.maxDiscountAmount ?? 100),
+      canEditPrice: Boolean(resolvedActiveStaff.canEditPrice),
+      canVoidOrReturn: Boolean(resolvedActiveStaff.canVoidOrReturn),
+      canViewProfit: Boolean(resolvedActiveStaff.canViewProfit),
+      canCloseRegister: Boolean(resolvedActiveStaff.canCloseRegister),
+    };
+  }, [resolvedActiveStaff, sessionOverrideUntilBill, isOwnerMode]);
+
+  useEffect(() => {
+    try {
+      if (!shopData?._id) return;
+      if (resolvedActiveStaff) {
+        sessionStorage.setItem(`pos_active_cashier_${shopData._id}`, JSON.stringify(resolvedActiveStaff));
+      } else {
+        sessionStorage.removeItem(`pos_active_cashier_${shopData._id}`);
+      }
+    } catch { }
+  }, [resolvedActiveStaff, shopData?._id]);
+
+  const requestOwnerOverride = (title, onSuccess) => {
+    if (!ownerPinSet) {
+      // If Owner has not set a Master PIN yet, warn and run directly
+      onSuccess?.();
+      return;
+    }
+    setOwnerOverridePrompt({ title, pin: '', onSuccess });
+  };
   const isOnline = posSyncState ? posSyncState.online : (typeof navigator !== 'undefined' ? navigator.onLine !== false : true);
 
   const searchInputRef = useRef(null);
@@ -156,10 +275,15 @@ export default function CounterPosTab({
     let cancelled = false;
 
     const refreshLocal = async () => {
-      const [inv, bills] = await Promise.all([getLocalInventory(sid), getLocalBills(sid)]);
+      const [inv, bills, held] = await Promise.all([
+        getLocalInventory(sid),
+        getLocalBills(sid),
+        getHeldBills(sid),
+      ]);
       if (cancelled) return;
       if (inv.length > 0) setLocalInventoryFallback(inv);
       setLocalBillsCache(bills);
+      setHeldBills(held);
     };
     refreshLocal();
 
@@ -244,6 +368,8 @@ export default function CounterPosTab({
           rowId: `${pid}_${Date.now()}`,
           productId: pid,
           isCustomItem: false,
+          isLocalBarcodeItem: Boolean(invItem.isLocalBarcodeItem || p.isLocalBarcodeItem),
+          barcode: p.barcode || '',
           name: p.name,
           brand: p.brand || '',
           qnty: p.qnty || '',
@@ -251,6 +377,7 @@ export default function CounterPosTab({
           emoji: p.emoji || '🛒',
           mrp: unitMrp,
           price: unitPrice,
+          costPrice: Number(invItem.purchasePrice ?? p.purchasePrice ?? 0),
           qty: stepQty,
         },
       ];
@@ -410,11 +537,382 @@ export default function CounterPosTab({
       }
     }
 
-    // 5. Unrecognized Barcode -> focus custom item
+    // 5. Unrecognized Barcode -> open 1-Step Learn-As-You-Bill modal (saves permanently for future scans!)
     playPosBeep(false);
-    setCustomName(`Scanned Item (${clean})`);
-    toast(`🆕 Unlinked Barcode ${clean} — Enter price to add to bill!`, 'info');
-    setTimeout(() => customPriceInputRef.current?.focus(), 60);
+    setLearnModal({
+      barcode: clean,
+      name: '',
+      qnty: '1 unit',
+      sellingPrice: '',
+      purchasePrice: '',
+      mrp: '',
+      stockCount: shopData?.inventoryMode === 'stock_count' ? '10' : '0',
+      brand: '',
+      category: 'Grocery',
+      submitToAdmin: shopData?.canRequestCatalogItems !== false,
+    });
+    toast(`🆕 New Barcode ${clean} — save once to remember forever!`, 'info');
+  };
+
+  // --- HOLD / PARK BILLS (F6) ---
+  const handleHoldCurrentBill = async () => {
+    if (billItems.length === 0) {
+      toast('Add at least 1 item to hold a bill!', 'error');
+      playPosBeep(false);
+      return;
+    }
+    const labelBase = customerName.trim() || customerPhone.trim() || `${billItems.length} item${billItems.length > 1 ? 's' : ''}`;
+    const heldRecord = {
+      id: generateClientId('hold'),
+      label: labelBase,
+      billItems,
+      discountAmount,
+      paymentMethod,
+      customerPhone,
+      customerName,
+      redeemCoins,
+      khataSplitEnabled,
+      khataPaidNow,
+      khataPaidVia,
+      totalAmount: totals.finalTotal,
+    };
+
+    if (isPosDbSupported() && shopData?._id) {
+      const saved = await saveHeldBill(shopData._id, heldRecord);
+      if (saved) {
+        setHeldBills(prev => [saved, ...prev].slice(0, 10));
+      }
+    } else {
+      setHeldBills(prev => [{ ...heldRecord, updatedAtMs: Date.now() }, ...prev].slice(0, 10));
+    }
+
+    setBillItems([]);
+    setDiscountAmount('');
+    setCashTendered('');
+    setCustomerPhone('');
+    setCustomerName('');
+    setCustomerLookup(null);
+    setRedeemCoins(false);
+    setKhataSplitEnabled(false);
+    setKhataPaidNow('');
+    setKhataPaidVia('CASH');
+    playPosBeep(true);
+    toast(`⏸️ Bill Parked (${labelBase} • ₹${heldRecord.totalAmount})`);
+  };
+
+  const handleResumeHeldBill = async (held) => {
+    if (!held) return;
+    // Auto-park current active cart first so nothing is lost
+    if (billItems.length > 0) {
+      await handleHoldCurrentBill();
+    }
+    setBillItems(Array.isArray(held.billItems) ? held.billItems : []);
+    setDiscountAmount(held.discountAmount || '');
+    setPaymentMethod(held.paymentMethod || 'CASH');
+    setCustomerPhone(held.customerPhone || '');
+    setCustomerName(held.customerName || '');
+    setRedeemCoins(Boolean(held.redeemCoins));
+    setKhataSplitEnabled(Boolean(held.khataSplitEnabled));
+    setKhataPaidNow(held.khataPaidNow || '');
+    setKhataPaidVia(held.khataPaidVia || 'CASH');
+    setCashTendered('');
+
+    if (isPosDbSupported()) {
+      await deleteHeldBill(held.id);
+    }
+    setHeldBills(prev => prev.filter(h => h.id !== held.id));
+    playPosBeep(true);
+    toast(`▶️ Resumed Parked Bill (${held.label})`);
+  };
+
+  const handleDeleteHeldBill = async (heldId) => {
+    if (isPosDbSupported()) {
+      await deleteHeldBill(heldId);
+    }
+    setHeldBills(prev => prev.filter(h => h.id !== heldId));
+  };
+
+  // --- LEARN-AS-YOU-BILL SUBMIT ---
+  const handleSaveLearnedItem = async (e) => {
+    e.preventDefault();
+    if (!learnModal) return;
+    const cleanName = String(learnModal.name || '').trim();
+    const sellPrice = Number(learnModal.sellingPrice);
+    if (!cleanName) {
+      toast('Enter product name', 'error');
+      return;
+    }
+    if (!Number.isFinite(sellPrice) || sellPrice <= 0) {
+      toast('Enter valid selling price (₹)', 'error');
+      return;
+    }
+
+    const mrpVal = Number(learnModal.mrp) > 0 ? Math.max(sellPrice, Number(learnModal.mrp)) : sellPrice;
+    const costVal = Math.max(0, Math.round((Number(learnModal.purchasePrice) || 0) * 100) / 100);
+    const stockVal = Math.max(0, Number(learnModal.stockCount) || 0);
+    const learnPayload = {
+      barcode: learnModal.barcode,
+      name: cleanName,
+      qnty: String(learnModal.qnty || '1 unit').trim() || '1 unit',
+      brand: String(learnModal.brand || '').trim(),
+      category: String(learnModal.category || 'Grocery').trim() || 'Grocery',
+      sellingPrice: sellPrice,
+      purchasePrice: costVal,
+      mrp: mrpVal,
+      stockCount: stockVal,
+      submitToAdmin: Boolean(learnModal.submitToAdmin),
+    };
+
+    setIsSavingLearnedItem(true);
+    try {
+      let savedItem = null;
+      if (isOnline && shopData?._id) {
+        const res = await shopFetch(shopData, `/shops/${shopData._id}/pos-learn-item`, {
+          method: 'POST',
+          body: JSON.stringify(learnPayload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data?.item) {
+          savedItem = data.item;
+          if (isPosDbSupported()) {
+            await upsertLearnedItemLocal(shopData._id, savedItem, { queueSync: false });
+          }
+        } else if (!res.ok && res.status >= 400 && res.status < 500) {
+          toast(data.error || 'Could not save barcode item', 'error');
+          setIsSavingLearnedItem(false);
+          return;
+        }
+      }
+
+      if (!savedItem) {
+        // Offline or network timeout -> save locally + queue LEARN_POS_ITEM
+        const tempId = `local_bc_${learnModal.barcode}_${Date.now()}`;
+        savedItem = {
+          productId: tempId,
+          name: learnPayload.name,
+          brand: learnPayload.brand,
+          category: learnPayload.category,
+          qnty: learnPayload.qnty,
+          mrp: mrpVal,
+          emoji: '🛒',
+          image: '',
+          barcode: learnPayload.barcode,
+          sellingPrice: sellPrice,
+          purchasePrice: costVal,
+          stockCount: stockVal,
+          inStock: shopData?.inventoryMode === 'stock_count' ? stockVal > 0 : true,
+          isLocalBarcodeItem: true,
+        };
+        if (isPosDbSupported() && shopData?._id) {
+          await upsertLearnedItemLocal(shopData._id, savedItem, {
+            queueSync: true,
+            learnPayload,
+          });
+        }
+      }
+
+      const invEntry = {
+        product: {
+          _id: savedItem.productId,
+          name: savedItem.name,
+          brand: savedItem.brand || '',
+          category: savedItem.category || '',
+          qnty: savedItem.qnty || '1 unit',
+          mrp: savedItem.mrp,
+          emoji: savedItem.emoji || '🛒',
+          image: savedItem.image || '',
+          barcode: savedItem.barcode,
+          isLocalBarcodeItem: Boolean(savedItem.isLocalBarcodeItem),
+        },
+        sellingPrice: savedItem.sellingPrice,
+        purchasePrice: Number(savedItem.purchasePrice ?? costVal) || 0,
+        stockCount: savedItem.stockCount,
+        inStock: savedItem.inStock !== false,
+        isLocalBarcodeItem: Boolean(savedItem.isLocalBarcodeItem),
+      };
+
+      setLocalInventoryFallback(prev => [
+        invEntry,
+        ...prev.filter(x => String(x?.product?.barcode || '') !== String(savedItem.barcode)),
+      ]);
+      if (onItemLearned) onItemLearned(savedItem);
+
+      addInventoryItemToBill(invEntry);
+      playPosBeep(true);
+      toast(`✅ Saved "${savedItem.name}" to Store & Added to Bill!`);
+      setLearnModal(null);
+      if (isOnline) flushPosOutbox(shopData);
+    } catch {
+      toast('Failed to save item', 'error');
+    }
+    setIsSavingLearnedItem(false);
+  };
+
+  // --- SALES RETURN / VOID / EXCHANGE ---
+  const openReturnModal = (po, bypassPinCheck = false) => {
+    if (!po) return;
+    if (!bypassPinCheck && !effectivePerms.canVoidOrReturn) {
+      requestOwnerOverride(`Authorize Return / Void for Bill #${po.invoiceNumber || String(po._id || '').slice(-5).toUpperCase()}`, () => {
+        openReturnModal(po, true);
+      });
+      return;
+    }
+    const prevQtyMap = new Map();
+    for (const ri of (po.posReturn?.returnedItems || [])) {
+      const k = `${ri.productId || ''}::${ri.name || ''}`;
+      prevQtyMap.set(k, (prevQtyMap.get(k) || 0) + (Number(ri.qty) || 0));
+    }
+    const initMap = {};
+    (po.items || []).forEach((it, idx) => {
+      const k = `${it.productId || ''}::${it.name || ''}`;
+      const already = prevQtyMap.get(k) || 0;
+      const rem = Math.max(0, Math.round(((Number(it.qty) || 1) - already) * 1000) / 1000);
+      initMap[idx] = { maxQty: rem, returnQty: 0 };
+    });
+    setReturnTargetOrder(po);
+    setReturnQtyMap(initMap);
+    setReturnType('partial');
+    setReturnRefundMode(po.paymentMethod === 'KHATA' ? 'KHATA_ADJUST' : (po.paymentMethod === 'UPI' ? 'UPI' : 'CASH'));
+    setReturnReason('');
+  };
+
+  const handleConfirmReturn = async ({ startExchange = false } = {}) => {
+    if (!returnTargetOrder || isProcessingReturn) return;
+    const po = returnTargetOrder;
+    const prevRet = Number(po.posReturn?.returnedAmount || 0);
+    const maxRemaining = Math.max(0, Math.round(((Number(po.totalAmount) || 0) - prevRet) * 100) / 100);
+    const orderItems = Array.isArray(po.items) ? po.items : [];
+
+    let selectedLines = [];
+    let estRefund = 0;
+
+    if (returnType === 'void') {
+      estRefund = maxRemaining;
+      orderItems.forEach((it, idx) => {
+        const rem = returnQtyMap[idx]?.maxQty || 0;
+        if (rem > 0) {
+          selectedLines.push({
+            rowIndex: idx,
+            productId: it.productId,
+            name: it.name,
+            qty: rem,
+            returnQty: rem,
+            unitPrice: Number(it.price ?? it.sellingPrice ?? 0),
+          });
+        }
+      });
+    } else {
+      orderItems.forEach((it, idx) => {
+        const rQty = Math.min(returnQtyMap[idx]?.maxQty || 0, Math.max(0, Number(returnQtyMap[idx]?.returnQty) || 0));
+        if (rQty > 0) {
+          const uPrice = Number(it.price ?? it.sellingPrice ?? 0);
+          estRefund += Math.round(uPrice * rQty * 100) / 100;
+          selectedLines.push({
+            rowIndex: idx,
+            productId: it.productId,
+            name: it.name,
+            qty: rQty,
+            returnQty: rQty,
+            unitPrice: uPrice,
+          });
+        }
+      });
+      if (selectedLines.length === 0) {
+        toast('Select at least 1 item quantity to return (or choose Full Void)', 'error');
+        return;
+      }
+      const grossSub = orderItems.reduce(
+        (s, it) => s + (Number(it.price ?? it.sellingPrice ?? 0) * (Number(it.qty) || 1)),
+        0
+      );
+      if (grossSub > 0 && Number(po.totalAmount || 0) < grossSub) {
+        estRefund = Math.round(estRefund * (Number(po.totalAmount || 0) / grossSub) * 100) / 100;
+      }
+      estRefund = Math.min(maxRemaining, Math.round(estRefund * 100) / 100);
+    }
+
+    const clientMutationId = generateClientId('ret');
+    const returnPayload = {
+      clientMutationId,
+      returnType,
+      refundMode: returnRefundMode,
+      reason: returnReason.trim(),
+      items: selectedLines.map(l => ({
+        rowIndex: l.rowIndex,
+        productId: l.productId,
+        returnQty: l.returnQty,
+      })),
+    };
+
+    setIsProcessingReturn(true);
+    try {
+      let updatedOrder = null;
+      let invUpdates = [];
+      let returnedNow = estRefund;
+      const orderIdToCall = String(po._id || po.clientBillId || '');
+      const isStillLocalOnly = String(orderIdToCall).startsWith('pos_');
+
+      if (isOnline && !isStillLocalOnly) {
+        const res = await shopFetch(shopData, `/shops/${shopData._id}/pos-bills/${encodeURIComponent(orderIdToCall)}/return`, {
+          method: 'POST',
+          body: JSON.stringify(returnPayload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          toast(data.error || 'Could not process return', 'error');
+          setIsProcessingReturn(false);
+          return;
+        }
+        updatedOrder = data.order;
+        invUpdates = data.inventoryUpdates || [];
+        returnedNow = Number(data.returnedNow ?? estRefund);
+      } else if (isPosDbSupported() && shopData?._id) {
+        const localRes = await applyPosReturnLocal(shopData._id, {
+          clientMutationId,
+          order: po,
+          returnPayload,
+          returnedNow: estRefund,
+          returnedItems: selectedLines.map(l => ({
+            productId: l.productId,
+            name: l.name,
+            qty: l.returnQty,
+            unitPrice: l.unitPrice,
+            refundAmount: Math.round(l.unitPrice * l.returnQty * 100) / 100,
+          })),
+          inventoryMode: shopData.inventoryMode || 'manual',
+        });
+        updatedOrder = localRes?.order;
+        invUpdates = localRes?.inventoryUpdates || [];
+        if (isOnline) flushPosOutbox(shopData);
+      }
+
+      if (updatedOrder) {
+        setLocalBillsCache(prev => prev.map(b =>
+          (String(b?._id) === String(po._id) || (po.clientBillId && b?.clientBillId === po.clientBillId))
+            ? updatedOrder
+            : b
+        ));
+        if (onBillReturned) onBillReturned(updatedOrder, invUpdates);
+      }
+
+      playPosBeep(true);
+      if (startExchange && returnedNow > 0) {
+        if (billItems.length > 0) await handleHoldCurrentBill();
+        setDiscountAmount(String(returnedNow));
+        const cPhone = String(po.customerPhone || po.userId?.phone || '').replace(/\D/g, '').slice(-10);
+        const cName = po.customerName || po.userId?.name || '';
+        if (cPhone) setCustomerPhone(cPhone);
+        if (cName && cName !== 'Walk-in Customer') setCustomerName(cName);
+        toast(`🔁 ₹${returnedNow} Return Credit applied to Live Bill — scan replacement items!`);
+      } else {
+        toast(`↩️ ${returnType === 'void' ? 'Bill Voided' : 'Return Processed'} (₹${returnedNow} ${returnRefundMode}) & Stock Restored!`);
+      }
+
+      setReturnTargetOrder(null);
+    } catch {
+      toast('Error while processing return', 'error');
+    }
+    setIsProcessingReturn(false);
   };
 
   // --- KEYBOARD SHORTCUTS & HARDWARE BARCODE GUN LISTENER ---
@@ -445,6 +943,13 @@ export default function CounterPosTab({
         return;
       }
 
+      // F6: Hold / Park Current Bill
+      if (e.key === 'F6') {
+        e.preventDefault();
+        handleHoldCurrentBill();
+        return;
+      }
+
       // Ctrl + Enter or F8: Complete Bill
       if ((e.ctrlKey && e.key === 'Enter') || e.key === 'F8') {
         e.preventDefault();
@@ -458,6 +963,14 @@ export default function CounterPosTab({
 
       // Escape: Close modals or clear search
       if (e.key === 'Escape') {
+        if (returnTargetOrder) {
+          setReturnTargetOrder(null);
+          return;
+        }
+        if (learnModal) {
+          setLearnModal(null);
+          return;
+        }
         if (isCameraOpen) {
           setIsCameraOpen(false);
           return;
@@ -518,7 +1031,7 @@ export default function CounterPosTab({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [posEnabled, scannerListening, validInventory, masterCatalog, isCameraOpen, printingOrder, showFullscreenUpi, showShortcutsModal, searchQuery]);
+  }, [posEnabled, scannerListening, validInventory, masterCatalog, isCameraOpen, learnModal, returnTargetOrder, quickSettleTarget, printingOrder, showFullscreenUpi, showShortcutsModal, searchQuery, billItems, discountAmount, paymentMethod, customerPhone, customerName, redeemCoins, khataSplitEnabled, khataPaidNow, khataPaidVia, totals.finalTotal]);
 
   const refreshCustomerLookup = async (cleanPhone) => {
     if (!/^[6-9]\d{9}$/.test(cleanPhone) || !posEnabled || !shopData?._id) return;
@@ -716,37 +1229,89 @@ export default function CounterPosTab({
     let count = 0;
     let cashTotal = 0;
     let upiTotal = 0;
+    let cashSalesGross = 0;
+    let cashRefundsToday = 0;
     let khataGivenToday = 0;
     let khataBillsCount = 0;
     let convertedCount = 0;
+    let totalProfitToday = 0;
+    let costedSalesToday = 0;
+    let costedBillsCount = 0;
 
     for (const o of posOrders) {
       const dt = new Date(o.createdAt);
-      if (dt >= startOfToday && !/cancel|reject/i.test(o.status || '')) {
+      const isVoided = /cancel|reject|void/i.test(o.status || '') || o.posReturn?.status === 'void';
+      if (dt >= startOfToday && !isVoided) {
         const amt = Number(o.totalAmount) || 0;
-        totalBilledToday += amt;
+        const retAmt = Math.max(0, Number(o.posReturn?.returnedAmount || 0));
+        const retMode = o.posReturn?.refundMode || 'CASH';
+        const netBilled = Math.max(0, amt - retAmt);
+        totalBilledToday += netBilled;
         count += 1;
+        if (retMode === 'CASH' && retAmt > 0) cashRefundsToday += retAmt;
 
         if (o.paymentMethod === 'UPI') {
-          upiTotal += amt;
-          collectedTotal += amt;
+          const netUpi = retMode === 'UPI' ? Math.max(0, amt - retAmt) : amt;
+          upiTotal += netUpi;
+          collectedTotal += (retMode === 'CASH' ? Math.max(0, amt - retAmt) : netUpi);
+          if (retMode === 'CASH' && retAmt > 0) cashTotal -= retAmt;
         } else if (o.paymentMethod === 'CASH') {
-          cashTotal += amt;
-          collectedTotal += amt;
+          cashSalesGross += amt;
+          const netCash = retMode === 'CASH' ? Math.max(0, amt - retAmt) : amt;
+          cashTotal += netCash;
+          collectedTotal += (retMode === 'UPI' ? Math.max(0, amt - retAmt) : netCash);
+          if (retMode === 'UPI' && retAmt > 0) upiTotal -= retAmt;
         } else if (o.paymentMethod === 'KHATA') {
           const splitPaid = Math.max(0, Number(o.paidAmount) || 0);
-          const khataAmt = o.khataAmount != null
+          const rawKhata = o.khataAmount != null
             ? Math.max(0, Number(o.khataAmount) || 0)
             : Math.max(0, amt - splitPaid);
-          khataGivenToday += khataAmt;
+          const netKhata = retMode === 'KHATA_ADJUST' ? Math.max(0, rawKhata - retAmt) : rawKhata;
+          khataGivenToday += netKhata;
           khataBillsCount += 1;
           if (splitPaid > 0) {
-            collectedTotal += splitPaid;
-            if (o.paidVia === 'UPI') upiTotal += splitPaid;
-            else cashTotal += splitPaid;
+            if (o.paidVia !== 'UPI') cashSalesGross += splitPaid;
+            const cashRefundFromSplit = retMode === 'CASH' ? retAmt : 0;
+            const upiRefundFromSplit = retMode === 'UPI' ? retAmt : 0;
+            const netSplit = Math.max(0, splitPaid - cashRefundFromSplit - upiRefundFromSplit);
+            collectedTotal += netSplit;
+            if (o.paidVia === 'UPI') upiTotal += netSplit;
+            else cashTotal += netSplit;
           }
         }
         if (o.convertedToOnlineUser) convertedCount += 1;
+
+        // Net Profit on items with purchasePrice / costPrice tracked
+        let orderCost = Number(o.totalCost || 0);
+        let orderCostedRev = Number(o.costedRevenue || 0);
+        if (orderCost <= 0 && Array.isArray(o.items)) {
+          let sub = 0;
+          let rawC = 0;
+          let rawCR = 0;
+          for (const it of o.items) {
+            const q = Number(it?.qty) || 1;
+            const pr = Number(it?.price ?? it?.sellingPrice ?? 0);
+            const cp = Number(it?.costPrice || 0);
+            sub += pr * q;
+            if (cp > 0) {
+              rawC += cp * q;
+              rawCR += pr * q;
+            }
+          }
+          if (rawC > 0) {
+            const discR = sub > 0 ? Math.max(0, Math.min(1, amt / sub)) : 1;
+            const retR = amt > 0 ? Math.max(0, 1 - (retAmt / amt)) : 0;
+            orderCost = rawC * retR;
+            orderCostedRev = rawCR * discR * retR;
+          }
+        }
+        if (orderCost > 0) {
+          totalProfitToday += (orderCostedRev - orderCost);
+          costedSalesToday += orderCostedRev;
+          costedBillsCount += 1;
+        }
+      } else if (dt >= startOfToday && isVoided) {
+        // If billed & voided today with cash refund recorded, voided gross wasn't added above, net cash impact is 0
       }
     }
 
@@ -754,13 +1319,433 @@ export default function CounterPosTab({
       collectedTotal: Math.round(collectedTotal),
       totalBilledToday: Math.round(totalBilledToday),
       count,
-      cashTotal: Math.round(cashTotal),
-      upiTotal: Math.round(upiTotal),
+      cashTotal: Math.round(Math.max(0, cashTotal)),
+      upiTotal: Math.round(Math.max(0, upiTotal)),
+      cashSalesGross: Math.round(cashSalesGross * 100) / 100,
+      cashRefundsToday: Math.round(cashRefundsToday * 100) / 100,
       khataGivenToday: Math.round(khataGivenToday),
       khataBillsCount,
       convertedCount,
+      totalProfitToday: Math.round(totalProfitToday),
+      costedSalesToday: Math.round(costedSalesToday),
+      costedBillsCount,
     };
   }, [posOrders]);
+
+  const drawerStats = useMemo(() => {
+    const openingCash = Number(todayRegister?.openingCash || 0);
+    const expenses = Array.isArray(todayRegister?.expenses) ? todayRegister.expenses : [];
+    const cashExpenses = expenses
+      .filter(e => e?.paymentMode !== 'UPI')
+      .reduce((s, e) => s + (Number(e?.amount) || 0), 0);
+    const upiExpenses = expenses
+      .filter(e => e?.paymentMode === 'UPI')
+      .reduce((s, e) => s + (Number(e?.amount) || 0), 0);
+    const cashKhataCollected = Number(todayKhataCollections?.cash || 0);
+    const upiKhataCollected = Number(todayKhataCollections?.upi || 0);
+    const expectedCash = Math.round((openingCash + todayStats.cashSalesGross + cashKhataCollected - todayStats.cashRefundsToday - cashExpenses) * 100) / 100;
+    return {
+      openingCash: Math.round(openingCash * 100) / 100,
+      cashSalesGross: todayStats.cashSalesGross,
+      cashKhataCollected: Math.round(cashKhataCollected * 100) / 100,
+      upiKhataCollected: Math.round(upiKhataCollected * 100) / 100,
+      cashRefundsToday: todayStats.cashRefundsToday,
+      cashExpenses: Math.round(cashExpenses * 100) / 100,
+      upiExpenses: Math.round(upiExpenses * 100) / 100,
+      expectedCash,
+      expenses,
+    };
+  }, [todayRegister, todayKhataCollections, todayStats]);
+
+  // --- CASH REGISTER & STAFF PIN HANDLERS ---
+  const openRegisterModalAndRefresh = async () => {
+    setShowRegisterModal(true);
+    setOpeningCashInput(String(todayRegister?.openingCash ?? ''));
+    setClosingCashInput(todayRegister?.actualClosingCash != null ? String(todayRegister.actualClosingCash) : '');
+    setClosingNotes(todayRegister?.notes || '');
+    if (!isOnline || !shopData?._id) return;
+    try {
+      const [todayRes, histRes] = await Promise.all([
+        shopFetch(shopData, `/shops/${shopData._id}/cash-register/today`),
+        shopFetch(shopData, `/shops/${shopData._id}/cash-register/history`),
+      ]);
+      if (todayRes.ok) {
+        const d = await todayRes.json().catch(() => null);
+        if (d) {
+          onUpdatePosMetaState?.({ todayRegister: d.session || null, todayKhataCollections: d.todayKhataCollections || { cash: 0, upi: 0 } });
+          if (d.session) {
+            setOpeningCashInput(String(d.session.openingCash ?? ''));
+            if (d.session.actualClosingCash != null) setClosingCashInput(String(d.session.actualClosingCash));
+            setClosingNotes(d.session.notes || '');
+          }
+          if (isPosDbSupported()) saveLocalRegisterState(shopData._id, d.session || null, d.todayKhataCollections || null);
+        }
+      }
+      if (histRes.ok) {
+        const h = await histRes.json().catch(() => null);
+        if (Array.isArray(h?.sessions)) setRegisterHistory(h.sessions);
+      }
+    } catch { /* offline fallback already shown */ }
+  };
+
+  const applyRegisterUpdate = async ({ endpointPath, method = 'POST', payload = {}, localRegisterBuilder }) => {
+    if (!shopData?._id) return;
+    setIsSavingRegister(true);
+    try {
+      if (isOnline) {
+        const res = await shopFetch(shopData, `/shops/${shopData._id}${endpointPath}`, {
+          method,
+          body: method === 'DELETE' ? undefined : JSON.stringify(payload),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          toast(data.error || 'Could not update cash register', 'error');
+          setIsSavingRegister(false);
+          return false;
+        }
+        onUpdatePosMetaState?.({
+          todayRegister: data.session || null,
+          ...(data.todayKhataCollections ? { todayKhataCollections: data.todayKhataCollections } : {}),
+        });
+        if (isPosDbSupported()) {
+          await saveLocalRegisterState(shopData._id, data.session || null, data.todayKhataCollections || null);
+        }
+        setIsSavingRegister(false);
+        return true;
+      }
+
+      const nextReg = localRegisterBuilder(todayRegister);
+      onUpdatePosMetaState?.({ todayRegister: nextReg });
+      if (isPosDbSupported()) {
+        await queueCashRegisterActionLocal(shopData._id, {
+          endpointPath,
+          method,
+          payload,
+          updatedRegister: nextReg,
+        });
+      }
+      setIsSavingRegister(false);
+      return true;
+    } catch {
+      toast('Error updating cash register', 'error');
+      setIsSavingRegister(false);
+      return false;
+    }
+  };
+
+  const handleSaveOpeningCash = async (e) => {
+    e?.preventDefault();
+    const openingCash = Math.max(0, Math.round((Number(openingCashInput) || 0) * 100) / 100);
+    const dateKey = getIstDateKeyClient();
+    const ok = await applyRegisterUpdate({
+      endpointPath: '/cash-register/open',
+      payload: { dateKey, openingCash, cashierName: effectivePerms.cashierName },
+      localRegisterBuilder: (prev) => ({
+        ...(prev || { dateKey, expenses: [] }),
+        dateKey,
+        status: 'OPEN',
+        openingCash,
+        openedByCashier: effectivePerms.cashierName,
+        openedAt: prev?.openedAt || new Date().toISOString(),
+      }),
+    });
+    if (ok) toast(`✅ Opening Cash set to ₹${openingCash}`);
+  };
+
+  const handleAddPettyExpense = async (e) => {
+    e.preventDefault();
+    const title = String(expenseForm.title || '').trim();
+    const amount = Math.round((Number(expenseForm.amount) || 0) * 100) / 100;
+    if (!title) return toast('Enter expense item/reason', 'error');
+    if (amount <= 0) return toast('Enter valid expense amount (> ₹0)', 'error');
+    const dateKey = getIstDateKeyClient();
+    const mutId = generateClientId('exp');
+    const ok = await applyRegisterUpdate({
+      endpointPath: '/cash-register/expense',
+      payload: {
+        dateKey,
+        title,
+        category: expenseForm.category || 'Misc',
+        amount,
+        paymentMode: expenseForm.paymentMode || 'CASH',
+        cashierName: effectivePerms.cashierName,
+        clientMutationId: mutId,
+      },
+      localRegisterBuilder: (prev) => {
+        const base = prev || { dateKey, status: 'OPEN', openingCash: 0, expenses: [] };
+        return {
+          ...base,
+          expenses: [
+            {
+              _id: mutId,
+              title,
+              category: expenseForm.category || 'Misc',
+              amount,
+              paymentMode: expenseForm.paymentMode || 'CASH',
+              createdByCashier: effectivePerms.cashierName,
+              createdAt: new Date().toISOString(),
+            },
+            ...(base.expenses || []),
+          ],
+        };
+      },
+    });
+    if (ok) {
+      setExpenseForm(prev => ({ ...prev, title: '', amount: '' }));
+      toast(`💸 Expense recorded: ${title} (-₹${amount})`);
+    }
+  };
+
+  const handleDeleteExpense = async (expenseId) => {
+    if (!expenseId) return;
+    const dateKey = getIstDateKeyClient();
+    await applyRegisterUpdate({
+      endpointPath: `/cash-register/expense/${encodeURIComponent(expenseId)}?dateKey=${dateKey}`,
+      method: 'DELETE',
+      localRegisterBuilder: (prev) => prev
+        ? { ...prev, expenses: (prev.expenses || []).filter(ex => String(ex._id) !== String(expenseId)) }
+        : prev,
+    });
+  };
+
+  const handleCloseDayRegister = async () => {
+    if (!effectivePerms.canCloseRegister) {
+      requestOwnerOverride('Authorize Day-Close Cash Register', handleCloseDayRegister);
+      return;
+    }
+    const actualClosingCash = Math.max(0, Math.round((Number(closingCashInput) || 0) * 100) / 100);
+    const dateKey = getIstDateKeyClient();
+    const summarySnap = {
+      cashSales: todayStats.cashSalesGross,
+      upiSales: todayStats.upiTotal,
+      khataGiven: todayStats.khataGivenToday,
+      khataCashCollected: drawerStats.cashKhataCollected,
+      khataUpiCollected: drawerStats.upiKhataCollected,
+      cashRefunds: drawerStats.cashRefundsToday,
+      cashExpenses: drawerStats.cashExpenses,
+      upiExpenses: drawerStats.upiExpenses,
+      netProfit: todayStats.totalProfitToday,
+      billCount: todayStats.count,
+    };
+    const ok = await applyRegisterUpdate({
+      endpointPath: '/cash-register/close',
+      payload: {
+        dateKey,
+        openingCash: drawerStats.openingCash,
+        actualClosingCash,
+        expectedCash: drawerStats.expectedCash,
+        notes: closingNotes.trim(),
+        cashierName: effectivePerms.cashierName,
+        closingSummary: summarySnap,
+      },
+      localRegisterBuilder: (prev) => ({
+        ...(prev || { dateKey, openingCash: drawerStats.openingCash, expenses: [] }),
+        status: 'CLOSED',
+        actualClosingCash,
+        expectedCash: drawerStats.expectedCash,
+        cashVariance: Math.round((actualClosingCash - drawerStats.expectedCash) * 100) / 100,
+        notes: closingNotes.trim(),
+        closedByCashier: effectivePerms.cashierName,
+        closedAt: new Date().toISOString(),
+        closingSummary: summarySnap,
+      }),
+    });
+    if (ok) {
+      playPosBeep(true);
+      toast('🔒 Day Register Closed & Z-Report Saved!');
+      openRegisterModalAndRefresh();
+    }
+  };
+
+  const handleReopenRegister = async () => {
+    const runReopen = async () => {
+      const dateKey = getIstDateKeyClient();
+      const ok = await applyRegisterUpdate({
+        endpointPath: '/cash-register/reopen',
+        payload: { dateKey },
+        localRegisterBuilder: (prev) => (prev ? { ...prev, status: 'OPEN' } : prev),
+      });
+      if (ok) toast('🔓 Day Register Reopened');
+    };
+    if (!isOwnerMode) {
+      requestOwnerOverride('Authorize Reopening Closed Register', runReopen);
+    } else {
+      await runReopen();
+    }
+  };
+
+  const handlePrintZReport = () => {
+    const w = window.open('', '_blank', 'width=440,height=720');
+    if (!w) return toast('Allow popups to print Z-Report', 'error');
+    const dateKey = todayRegister?.dateKey || getIstDateKeyClient();
+    const counted = todayRegister?.actualClosingCash != null ? Number(todayRegister.actualClosingCash) : Number(closingCashInput || 0);
+    const variance = Math.round((counted - drawerStats.expectedCash) * 100) / 100;
+    const expRows = (drawerStats.expenses || []).map(e =>
+      `<tr><td>${e.title} (${e.category} • ${e.paymentMode})</td><td style="text-align:right">₹${e.amount}</td></tr>`
+    ).join('');
+    w.document.write(`<!doctype html><html><head><title>Z-Report ${dateKey}</title><style>
+      body{font-family:monospace;padding:18px;max-width:340px;margin:0 auto;color:#0f172a}
+      h2,h3{text-align:center;margin:4px 0}
+      hr{border:none;border-top:1px dashed #334155;margin:10px 0}
+      table{width:100%;font-size:12px;border-collapse:collapse}
+      td{padding:3px 0}
+      .bold{font-weight:900}
+      @media print{.noprint{display:none}}
+    </style></head><body>
+      <h3>${shopData?.name || 'STORE'}</h3>
+      <div style="text-align:center;font-size:12px">DAY CLOSE Z-REPORT (${dateKey})</div>
+      <div style="text-align:center;font-size:11px">Status: ${todayRegister?.status || 'OPEN'} • By: ${effectivePerms.cashierName}</div>
+      <hr/>
+      <table>
+        <tr><td>Bills Generated</td><td style="text-align:right" class="bold">${todayStats.count}</td></tr>
+        <tr><td>Total Billed Revenue</td><td style="text-align:right" class="bold">₹${todayStats.totalBilledToday}</td></tr>
+        ${effectivePerms.canViewProfit ? `<tr><td>Est. Net Profit</td><td style="text-align:right" class="bold">₹${todayStats.totalProfitToday}</td></tr>` : ''}
+        <tr><td>UPI Sales</td><td style="text-align:right">₹${todayStats.upiTotal}</td></tr>
+        <tr><td>Khata Credit Given</td><td style="text-align:right">₹${todayStats.khataGivenToday}</td></tr>
+      </table>
+      <hr/>
+      <div class="bold" style="font-size:12px;margin-bottom:4px">CASH DRAWER RECONCILIATION</div>
+      <table>
+        <tr><td>(+) Opening Cash</td><td style="text-align:right">₹${drawerStats.openingCash}</td></tr>
+        <tr><td>(+) Cash Sales</td><td style="text-align:right">₹${drawerStats.cashSalesGross}</td></tr>
+        <tr><td>(+) Cash Khata Collected</td><td style="text-align:right">₹${drawerStats.cashKhataCollected}</td></tr>
+        <tr><td>(-) Cash Refunds</td><td style="text-align:right">-₹${drawerStats.cashRefundsToday}</td></tr>
+        <tr><td>(-) Cash Expenses</td><td style="text-align:right">-₹${drawerStats.cashExpenses}</td></tr>
+        <tr><td class="bold">Expected Drawer Cash</td><td style="text-align:right" class="bold">₹${drawerStats.expectedCash}</td></tr>
+        <tr><td>Counted Closing Cash</td><td style="text-align:right">₹${counted}</td></tr>
+        <tr><td class="bold">Cash Variance</td><td style="text-align:right" class="bold">${variance >= 0 ? '+' : ''}₹${variance}</td></tr>
+      </table>
+      ${expRows ? `<hr/><div class="bold" style="font-size:12px;margin-bottom:4px">PETTY EXPENSES</div><table>${expRows}</table>` : ''}
+      <hr/>
+      <div style="text-align:center;font-size:11px">Printed ${new Date().toLocaleString('en-IN')}</div>
+      <div class="noprint" style="text-align:center;margin-top:14px"><button onclick="window.print()" style="padding:8px 16px;font-weight:bold;cursor:pointer">🖨️ Print Z-Report</button></div>
+    </body></html>`);
+    w.document.close();
+  };
+
+  const handleConfirmSwitchCashier = (e) => {
+    e.preventDefault();
+    if (!shopData?._id) return;
+    if (switchTarget === 'OWNER') {
+      if (!ownerPinSet || hashPosPinLocal(shopData._id, switchPinInput) === ownerPosPinHash) {
+        setActiveCashier(null);
+        setSessionOverrideUntilBill(false);
+        setSwitchTarget(null);
+        setSwitchPinInput('');
+        setShowStaffModal(false);
+        toast('👑 Switched to Owner Mode (Full Access)');
+      } else {
+        toast('Incorrect Owner PIN', 'error');
+      }
+      return;
+    }
+    if (switchTarget?._id) {
+      if (!switchTarget.pinHash || hashPosPinLocal(shopData._id, switchPinInput) === switchTarget.pinHash) {
+        setActiveCashier(switchTarget);
+        setSessionOverrideUntilBill(false);
+        setSwitchTarget(null);
+        setSwitchPinInput('');
+        setShowStaffModal(false);
+        toast(`👤 Signed in as ${switchTarget.name} (${switchTarget.role})`);
+      } else {
+        toast(`Incorrect PIN for ${switchTarget.name}`, 'error');
+      }
+    }
+  };
+
+  const handleSaveOwnerPin = async (e) => {
+    e.preventDefault();
+    if (!isOnline) return toast('Internet required to update Owner PIN', 'error');
+    if (ownerPinForm.newPin && !/^\d{4,6}$/.test(ownerPinForm.newPin.trim())) {
+      return toast('Owner PIN must be 4 to 6 digits', 'error');
+    }
+    setIsSavingStaff(true);
+    try {
+      const res = await shopFetch(shopData, `/shops/${shopData._id}/pos-staff/owner-pin`, {
+        method: 'POST',
+        body: JSON.stringify({ currentPin: ownerPinForm.currentPin.trim(), pin: ownerPinForm.newPin.trim() }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Could not update Owner PIN', 'error');
+      } else {
+        onUpdatePosMetaState?.({
+          ownerPinSet: Boolean(data.ownerPinSet),
+          ownerPosPinHash: data.ownerPosPinHash || '',
+        });
+        setOwnerPinForm({ currentPin: '', newPin: '' });
+        toast(data.ownerPinSet ? '🔐 Owner Master PIN updated!' : '🔓 Owner PIN cleared');
+      }
+    } catch {
+      toast('Network error updating Owner PIN', 'error');
+    }
+    setIsSavingStaff(false);
+  };
+
+  const handleCreatePosStaff = async (e) => {
+    e.preventDefault();
+    if (!isOnline) return toast('Internet required to add Cashier/Manager', 'error');
+    setIsSavingStaff(true);
+    try {
+      const res = await shopFetch(shopData, `/shops/${shopData._id}/pos-staff`, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newStaffForm.name.trim(),
+          role: newStaffForm.role,
+          pin: newStaffForm.pin.trim(),
+          ownerPin: newStaffForm.ownerPin.trim(),
+          maxDiscountAmount: Number(newStaffForm.maxDiscountAmount) || 0,
+          canEditPrice: Boolean(newStaffForm.canEditPrice),
+          canVoidOrReturn: Boolean(newStaffForm.canVoidOrReturn),
+          canViewProfit: Boolean(newStaffForm.canViewProfit),
+          canCloseRegister: Boolean(newStaffForm.canCloseRegister),
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Could not create staff', 'error');
+      } else {
+        onUpdatePosMetaState?.({ posStaff: data.posStaff || [] });
+        setNewStaffForm({
+          name: '',
+          role: 'CASHIER',
+          pin: '',
+          ownerPin: '',
+          maxDiscountAmount: '100',
+          canEditPrice: false,
+          canVoidOrReturn: false,
+          canViewProfit: false,
+          canCloseRegister: false,
+        });
+        toast('✅ Cashier / Staff PIN added!');
+      }
+    } catch {
+      toast('Network error creating staff', 'error');
+    }
+    setIsSavingStaff(false);
+  };
+
+  const handleDeletePosStaff = async (staffId) => {
+    if (!isOnline) return toast('Internet required to delete staff', 'error');
+    const pinQ = ownerPinSet ? window.prompt('Enter Owner Master PIN to remove staff:') : '';
+    if (ownerPinSet && !pinQ) return;
+    setIsSavingStaff(true);
+    try {
+      const res = await shopFetch(shopData, `/shops/${shopData._id}/pos-staff/${encodeURIComponent(staffId)}?ownerPin=${encodeURIComponent(pinQ || '')}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Could not delete staff', 'error');
+      } else {
+        onUpdatePosMetaState?.({ posStaff: data.posStaff || [] });
+        toast('🗑️ Staff removed');
+      }
+    } catch {
+      toast('Network error removing staff', 'error');
+    }
+    setIsSavingStaff(false);
+  };
 
   // --- FILTERED RECENT BILLS ---
   const filteredRecentBills = useMemo(() => {
@@ -793,6 +1778,15 @@ export default function CounterPosTab({
   const handleCompleteBill = async ({ sendWhatsApp = false } = {}) => {
     if (billItems.length === 0) {
       toast('Add at least 1 item to the counter bill first!', 'error');
+      playPosBeep(false);
+      return;
+    }
+
+    if (Number(discountAmount) > effectivePerms.maxDiscountAmount) {
+      requestOwnerOverride(
+        `Authorize ₹${discountAmount} Discount (Cashier Limit: ₹${effectivePerms.maxDiscountAmount})`,
+        () => setSessionOverrideUntilBill(true)
+      );
       playPosBeep(false);
       return;
     }
@@ -840,6 +1834,8 @@ export default function CounterPosTab({
     const payload = {
       clientBillId,
       clientCreatedAt,
+      cashierName: effectivePerms.cashierName,
+      cashierId: effectivePerms.cashierId,
       items: billItems,
       discountAmount: Number(discountAmount) || 0,
       paymentMethod,
@@ -873,6 +1869,8 @@ export default function CounterPosTab({
         const orderPreview = {
           _id: clientBillId,
           clientBillId,
+          cashierName: effectivePerms.cashierName,
+          cashierId: effectivePerms.cashierId,
           orderSource: 'POS',
           shopId: shopData,
           customerName: effectiveName,
@@ -924,6 +1922,7 @@ export default function CounterPosTab({
         setKhataSplitEnabled(false);
         setKhataPaidNow('');
         setKhataPaidVia('CASH');
+        setSessionOverrideUntilBill(false);
 
         setLastCompletedBill({
           order: savedLocal.order,
@@ -964,7 +1963,7 @@ export default function CounterPosTab({
           if (onKhataChanged && (paymentMethod === 'KHATA' || syncedData.khataAccount)) {
             onKhataChanged(syncedData.khataAccount);
           }
-          toast(`✅ Bill #${String(syncedOrder._id).slice(-5).toUpperCase()} Saved & Synced!`);
+          toast(`✅ Bill ${syncedOrder.invoiceNumber || `#${String(syncedOrder._id).slice(-5).toUpperCase()}`} Saved & Synced!`);
           if (sendWhatsApp && cleanPhone) {
             sendBillToCustomerWhatsApp(
               { ...syncedOrder, customerPhone: syncedOrder.customerPhone || cleanPhone },
@@ -1027,6 +2026,7 @@ export default function CounterPosTab({
       setKhataSplitEnabled(false);
       setKhataPaidNow('');
       setKhataPaidVia('CASH');
+      setSessionOverrideUntilBill(false);
 
       if (onBillCreated) {
         onBillCreated(data.shop, createdOrder, data.inventoryUpdates);
@@ -1045,7 +2045,7 @@ export default function CounterPosTab({
       } else if (data.convertedToOnlineUser) {
         toast(`🎉 Walk-in Customer Converted to Online Store (+${data.coinsEarned} Coins)!`);
       } else {
-        toast(`✅ Counter Bill #${String(createdOrder._id).slice(-5).toUpperCase()} Completed!`);
+        toast(`✅ Counter Bill ${createdOrder.invoiceNumber || `#${String(createdOrder._id).slice(-5).toUpperCase()}`} Completed!`);
       }
 
       if (sendWhatsApp && cleanPhone) {
@@ -1101,6 +2101,12 @@ export default function CounterPosTab({
           paidAmount: amt,
         });
         playPosBeep(true);
+        const nextKhataCol = {
+          cash: Math.round(((Number(todayKhataCollections?.cash) || 0) + (quickSettleMode === 'CASH' ? amt : 0)) * 100) / 100,
+          upi: Math.round(((Number(todayKhataCollections?.upi) || 0) + (quickSettleMode === 'UPI' ? amt : 0)) * 100) / 100,
+        };
+        onUpdatePosMetaState?.({ todayKhataCollections: nextKhataCol });
+        saveLocalRegisterState(shopData._id, undefined, nextKhataCol);
         const settledPhone = quickSettleTarget.customerPhone;
         setQuickSettleTarget(null);
         setQuickSettleAmt('');
@@ -1135,6 +2141,11 @@ export default function CounterPosTab({
         return;
       }
       playPosBeep(true);
+      const nextKhataCol = {
+        cash: Math.round(((Number(todayKhataCollections?.cash) || 0) + (quickSettleMode === 'CASH' ? amt : 0)) * 100) / 100,
+        upi: Math.round(((Number(todayKhataCollections?.upi) || 0) + (quickSettleMode === 'UPI' ? amt : 0)) * 100) / 100,
+      };
+      onUpdatePosMetaState?.({ todayKhataCollections: nextKhataCol });
       toast(`✅ ₹${amt} Khata Jama Recorded! Remaining Due: ₹${data.account?.currentBalance ?? 0}`);
       const settledPhone = quickSettleTarget.customerPhone;
       setQuickSettleTarget(null);
@@ -1271,9 +2282,66 @@ export default function CounterPosTab({
           </div>
         </div>
 
-        {/* Hardware Status & Controls */}
+        {effectivePerms.canViewProfit && (
+          <div>
+            <div style={{ fontSize: '0.72rem', color: '#94a3b8', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.6px' }}>
+              📈 Est. Profit Today
+            </div>
+            <div style={{ fontSize: '1.35rem', fontWeight: 900, color: todayStats.totalProfitToday >= 0 ? '#6ee7b7' : '#fca5a5', marginTop: '2px' }}>
+              {todayStats.totalProfitToday < 0 ? '-' : ''}₹{Math.abs(todayStats.totalProfitToday)}
+            </div>
+            <div style={{ fontSize: '0.72rem', color: '#cbd5e1' }}>
+              {todayStats.costedBillsCount > 0
+                ? `${todayStats.costedBillsCount} bill${todayStats.costedBillsCount > 1 ? 's' : ''} w/ cost (on ₹${todayStats.costedSalesToday})`
+                : 'Set item Cost in Inventory'}
+            </div>
+          </div>
+        )}
+
+        {/* Hardware Status & Batch 3B Owner/Drawer Controls */}
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '6px' }}>
-          <div style={{ display: 'flex', gap: '6px' }}>
+          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+            <button
+              type="button"
+              onClick={openRegisterModalAndRefresh}
+              title="Open / Close Day Cash Register (Z-Report) & Petty Expenses"
+              style={{
+                padding: '6px 11px',
+                borderRadius: '999px',
+                border: todayRegister?.status === 'CLOSED' ? '1px solid #f87171' : '1px solid #fbbf24',
+                background: todayRegister?.status === 'CLOSED' ? 'rgba(239, 68, 68, 0.22)' : 'rgba(245, 158, 11, 0.2)',
+                color: todayRegister?.status === 'CLOSED' ? '#fecaca' : '#fde68a',
+                fontWeight: 900,
+                fontSize: '0.75rem',
+                cursor: 'pointer',
+              }}
+            >
+              🧮 Drawer: ₹{Math.round(drawerStats.expectedCash)} {todayRegister?.status === 'CLOSED' ? '🔒' : ''}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowStaffModal(true);
+                setStaffModalTab('switch');
+                setSwitchTarget(null);
+                setSwitchPinInput('');
+              }}
+              title="Switch Cashier or Configure Staff PINs & Permissions"
+              style={{
+                padding: '6px 11px',
+                borderRadius: '999px',
+                border: isOwnerMode ? '1px solid #a78bfa' : '1px solid #fb923c',
+                background: isOwnerMode ? 'rgba(139, 92, 246, 0.22)' : 'rgba(251, 146, 60, 0.24)',
+                color: isOwnerMode ? '#ddd6fe' : '#fed7aa',
+                fontWeight: 900,
+                fontSize: '0.75rem',
+                cursor: 'pointer',
+              }}
+            >
+              {isOwnerMode ? '👑 Owner' : `👤 ${effectivePerms.cashierName} 🔒`}
+            </button>
+
             <button
               type="button"
               onClick={() => setScannerListening(v => !v)}
@@ -1388,9 +2456,11 @@ export default function CounterPosTab({
         const custPhone = lastCompletedBill.order.customerPhone || lastCompletedBill.order.userId?.phone || '';
         const isKhata = meta.scenario === 'FIRST_KHATA' || meta.scenario === 'REPEAT_KHATA';
         const isPendingLocal = lastCompletedBill.order._offlineSyncStatus === 'pending' || String(lastCompletedBill.order._id || '').startsWith('pos_');
-        const billLabel = isPendingLocal
-          ? (lastCompletedBill.order.offlineRef || 'OFFLINE')
-          : `#${String(lastCompletedBill.order._id).slice(-5).toUpperCase()}`;
+        const billLabel = lastCompletedBill.order.invoiceNumber
+          ? lastCompletedBill.order.invoiceNumber
+          : (isPendingLocal
+            ? (lastCompletedBill.order.offlineRef || 'OFFLINE')
+            : `#${String(lastCompletedBill.order._id).slice(-5).toUpperCase()}`);
         return (
           <div style={{
             background: isKhata
@@ -1925,7 +2995,7 @@ export default function CounterPosTab({
                 🧾 Live Counter Bill ({billItems.length} items • {totals.totalUnits} units)
               </h3>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
               <button
                 type="button"
                 onClick={() => setIsCameraOpen(true)}
@@ -1947,16 +3017,92 @@ export default function CounterPosTab({
                 📷 Camera Scan
               </button>
               {billItems.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setBillItems([])}
-                  style={{ background: '#fee2e2', color: '#b91c1c', border: 'none', padding: '6px 10px', borderRadius: '8px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer' }}
-                >
-                  🗑️ Clear
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={handleHoldCurrentBill}
+                    title="Park this bill and serve next customer [F6]"
+                    style={{
+                      background: '#fef3c7',
+                      color: '#92400e',
+                      border: '1px solid #f59e0b',
+                      padding: '6px 10px',
+                      borderRadius: '8px',
+                      fontSize: '0.74rem',
+                      fontWeight: 900,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    ⏸️ Hold [F6]
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setBillItems([])}
+                    style={{ background: '#fee2e2', color: '#b91c1c', border: 'none', padding: '6px 10px', borderRadius: '8px', fontSize: '0.74rem', fontWeight: 800, cursor: 'pointer' }}
+                  >
+                    🗑️ Clear
+                  </button>
+                </>
               )}
             </div>
           </div>
+
+          {/* ⏸️ PARKED / HELD BILLS BAR */}
+          {heldBills.length > 0 && (
+            <div style={{ marginBottom: '10px', padding: '8px 10px', borderRadius: '10px', background: '#fffbeb', border: '1px solid #fde68a' }}>
+              <div style={{ fontSize: '0.7rem', fontWeight: 900, color: '#92400e', marginBottom: '5px', textTransform: 'uppercase', letterSpacing: '0.4px' }}>
+                ⏸️ Parked Bills ({heldBills.length}) — Tap to Resume
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                {heldBills.map((hb, idx) => (
+                  <div
+                    key={hb.id}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      borderRadius: '8px',
+                      border: '1px solid #f59e0b',
+                      background: '#ffffff',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleResumeHeldBill(hb)}
+                      style={{
+                        border: 'none',
+                        background: 'transparent',
+                        padding: '4px 8px',
+                        fontSize: '0.74rem',
+                        fontWeight: 800,
+                        color: '#78350f',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      #{idx + 1} {hb.label} • ₹{hb.totalAmount}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeleteHeldBill(hb.id)}
+                      title="Delete parked bill"
+                      style={{
+                        border: 'none',
+                        borderLeft: '1px solid #fde68a',
+                        background: '#fef2f2',
+                        color: '#b91c1c',
+                        padding: '4px 6px',
+                        fontSize: '0.7rem',
+                        fontWeight: 900,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Line Items List */}
           {billItems.length === 0 ? (
@@ -2047,31 +3193,51 @@ export default function CounterPosTab({
                       </button>
                     </div>
 
-                    {/* Editable Unit Price */}
+                    {/* Editable Unit Price (PIN-protected if Cashier lacks permission) */}
                     <div style={{ display: 'flex', alignItems: 'center', gap: '2px' }}>
                       <span style={{ fontSize: '0.72rem', color: '#64748b', fontWeight: 700 }}>₹</span>
-                      <input
-                        type="number"
-                        min="0"
-                        step="any"
-                        value={item.price}
-                        onChange={(e) => {
-                          const val = Math.max(0, Number(e.target.value) || 0);
-                          setBillItems(prev =>
-                            prev.map((it, i) => (i === idx ? { ...it, price: val } : it))
-                          );
-                        }}
-                        title="Edit unit selling price"
-                        style={{
-                          width: '54px',
-                          padding: '4px 6px',
-                          borderRadius: '6px',
-                          border: '1px solid #cbd5e1',
-                          fontWeight: 800,
-                          fontSize: '0.82rem',
-                          textAlign: 'right',
-                        }}
-                      />
+                      {effectivePerms.canEditPrice ? (
+                        <input
+                          type="number"
+                          min="0"
+                          step="any"
+                          value={item.price}
+                          onChange={(e) => {
+                            const val = Math.max(0, Number(e.target.value) || 0);
+                            setBillItems(prev =>
+                              prev.map((it, i) => (i === idx ? { ...it, price: val } : it))
+                            );
+                          }}
+                          title="Edit unit selling price"
+                          style={{
+                            width: '54px',
+                            padding: '4px 6px',
+                            borderRadius: '6px',
+                            border: '1px solid #cbd5e1',
+                            fontWeight: 800,
+                            fontSize: '0.82rem',
+                            textAlign: 'right',
+                          }}
+                        />
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => requestOwnerOverride('Unlock Price Editing for this Bill', () => setSessionOverrideUntilBill(true))}
+                          title="Price locked for Cashier — click to unlock with Owner PIN"
+                          style={{
+                            padding: '4px 7px',
+                            borderRadius: '6px',
+                            border: '1px solid #cbd5e1',
+                            background: '#f1f5f9',
+                            color: '#475569',
+                            fontWeight: 800,
+                            fontSize: '0.8rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          {item.price} 🔒
+                        </button>
+                      )}
                     </div>
 
                     {/* Line Total & Remove */}
@@ -2103,8 +3269,26 @@ export default function CounterPosTab({
               placeholder="0"
               value={discountAmount}
               onChange={(e) => setDiscountAmount(e.target.value)}
-              style={{ width: '70px', padding: '5px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 800, fontSize: '0.82rem' }}
+              style={{ width: '70px', padding: '5px 8px', borderRadius: '6px', border: Number(discountAmount) > effectivePerms.maxDiscountAmount ? '2px solid #dc2626' : '1px solid #cbd5e1', fontWeight: 800, fontSize: '0.82rem' }}
             />
+            {Number(discountAmount) > effectivePerms.maxDiscountAmount && (
+              <button
+                type="button"
+                onClick={() => requestOwnerOverride(`Authorize ₹${discountAmount} Discount`, () => setSessionOverrideUntilBill(true))}
+                style={{
+                  padding: '4px 8px',
+                  borderRadius: '6px',
+                  border: '1px solid #dc2626',
+                  background: '#fef2f2',
+                  color: '#b91c1c',
+                  fontSize: '0.7rem',
+                  fontWeight: 900,
+                  cursor: 'pointer',
+                }}
+              >
+                🔒 Limit ₹{effectivePerms.maxDiscountAmount} (Unlock)
+              </button>
+            )}
             {totals.subtotal > 10 && totals.subtotal % 10 !== 0 && (
               <button
                 type="button"
@@ -2750,9 +3934,11 @@ export default function CounterPosTab({
             {filteredRecentBills.slice(0, recentBillsLimit).map((po) => {
               const isPendingSync = po._offlineSyncStatus === 'pending' || String(po._id || '').startsWith('pos_');
               const isFailedSync = po._offlineSyncStatus === 'failed';
-              const shortId = isPendingSync
-                ? (po.offlineRef || 'LOCAL')
-                : String(po._id || '').slice(-5).toUpperCase();
+              const shortId = po.invoiceNumber
+                ? po.invoiceNumber
+                : (isPendingSync
+                  ? (po.offlineRef || 'LOCAL')
+                  : String(po._id || '').slice(-5).toUpperCase());
               const custName = po.userId?.name || po.customerName || 'Walk-in Customer';
               const custPhone = po.userId?.phone || po.customerPhone || '';
               const itemCount = Array.isArray(po.items) ? po.items.reduce((s, i) => s + (Number(i?.qty) || 1), 0) : 0;
@@ -2794,8 +3980,13 @@ export default function CounterPosTab({
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                       <span style={{ fontWeight: 900, color: '#0f172a', fontSize: '0.88rem' }}>
-                        #{shortId} • ₹{po.totalAmount}
+                        {po.invoiceNumber ? shortId : `#${shortId}`} • ₹{po.totalAmount}
                       </span>
+                      {po.cashierName && po.cashierName !== 'Owner' && (
+                        <span style={{ padding: '2px 7px', borderRadius: '999px', fontSize: '0.66rem', fontWeight: 800, background: '#f1f5f9', color: '#334155' }}>
+                          👤 {po.cashierName}
+                        </span>
+                      )}
                       <span style={{
                         padding: '2px 8px',
                         borderRadius: '999px',
@@ -2825,6 +4016,21 @@ export default function CounterPosTab({
                           ⏳ Pending Sync
                         </span>
                       ) : null}
+                      {(po.posReturn?.status === 'void' || /void/i.test(po.status || '')) && (
+                        <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '0.68rem', fontWeight: 900, background: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5' }}>
+                          ❌ VOIDED
+                        </span>
+                      )}
+                      {po.posReturn?.status === 'full' && (
+                        <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '0.68rem', fontWeight: 900, background: '#fee2e2', color: '#b91c1c', border: '1px solid #fca5a5' }}>
+                          ↩️ FULL RETURN
+                        </span>
+                      )}
+                      {po.posReturn?.status === 'partial' && (
+                        <span style={{ padding: '2px 8px', borderRadius: '999px', fontSize: '0.68rem', fontWeight: 900, background: '#ffedd5', color: '#c2410c', border: '1px solid #fdba74' }}>
+                          ↩️ RETURNED ₹{po.posReturn.returnedAmount}
+                        </span>
+                      )}
                     </div>
                     <div style={{ fontSize: '0.74rem', color: '#64748b', marginTop: '2px' }}>
                       👤 {custName} {custPhone ? `(${custPhone})` : ''} • {itemCount} units • {new Date(po.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ({new Date(po.createdAt).toLocaleDateString()})
@@ -2881,6 +4087,16 @@ export default function CounterPosTab({
                       >
                         🌐 Web Bill
                       </a>
+                    )}
+                    {po.posReturn?.status !== 'void' && po.posReturn?.status !== 'full' && !/cancel|reject|void/i.test(po.status || '') && (
+                      <button
+                        type="button"
+                        onClick={() => openReturnModal(po)}
+                        style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #fdba74', background: '#fff7ed', color: '#c2410c', fontWeight: 800, fontSize: '0.74rem', cursor: 'pointer' }}
+                        title="Return, Exchange, or Void this Bill"
+                      >
+                        ↩️ Return
+                      </button>
                     )}
                     <button
                       type="button"
@@ -2947,10 +4163,13 @@ export default function CounterPosTab({
 
               <div style={{ fontSize: '0.74rem', borderBottom: '1px dashed #000', paddingBottom: '6px', marginBottom: '8px' }}>
                 <div>
-                  Bill #{(printingOrder._offlineSyncStatus === 'pending' || String(printingOrder._id || '').startsWith('pos_'))
-                    ? (printingOrder.offlineRef || 'OFFLINE')
-                    : String(printingOrder._id || '').slice(-5).toUpperCase()} ({printingOrder.paymentMethod})
+                  Bill {printingOrder.invoiceNumber
+                    ? printingOrder.invoiceNumber
+                    : `#${(printingOrder._offlineSyncStatus === 'pending' || String(printingOrder._id || '').startsWith('pos_'))
+                      ? (printingOrder.offlineRef || 'OFFLINE')
+                      : String(printingOrder._id || '').slice(-5).toUpperCase()}`} ({printingOrder.paymentMethod})
                 </div>
+                {printingOrder.cashierName && <div>Cashier: {printingOrder.cashierName}</div>}
                 <div>Date: {new Date(printingOrder.createdAt).toLocaleString()}</div>
                 <div>Customer: {printingOrder.customerName || 'Walk-in'} {printingOrder.customerPhone ? `(${printingOrder.customerPhone})` : ''}</div>
               </div>
@@ -3202,6 +4421,7 @@ export default function CounterPosTab({
               {[
                 { key: 'F2', action: 'Focus Search & Barcode Input' },
                 { key: 'F4', action: 'Cycle Payment Mode (Cash → UPI → Khata)' },
+                { key: 'F6', action: 'Hold / Park Current Bill (Serve Next Customer)' },
                 { key: 'Enter', action: 'Add First Search Result to Bill' },
                 { key: 'Ctrl + Enter', action: 'Save Counter Bill (Fast Checkout)' },
                 { key: 'Ctrl + Shift + Enter', action: 'Save & Send WhatsApp Bill' },
@@ -3359,6 +4579,1148 @@ export default function CounterPosTab({
         onClose={() => setIsCameraOpen(false)}
         onDetected={(code) => handleBarcodeLookup(code)}
       />
+
+      {/* ================= 🆕 LEARN-AS-YOU-BILL NEW BARCODE MODAL ================= */}
+      {learnModal && (
+        <div
+          onClick={() => setLearnModal(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.72)',
+            zIndex: 9999,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+        >
+          <form
+            onSubmit={handleSaveLearnedItem}
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#ffffff',
+              borderRadius: '20px',
+              padding: '22px',
+              maxWidth: '430px',
+              width: '100%',
+              boxShadow: '0 25px 60px rgba(0,0,0,0.35)',
+              maxHeight: '92vh',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.08rem', color: '#0f172a', fontWeight: 900 }}>
+                  🆕 Save New Barcode Item
+                </h3>
+                <div style={{ fontSize: '0.74rem', color: '#64748b', fontFamily: 'monospace', marginTop: '2px' }}>
+                  Barcode: <strong>{learnModal.barcode}</strong>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setLearnModal(null)}
+                style={{ border: 'none', background: 'transparent', fontSize: '1.15rem', cursor: 'pointer', color: '#64748b' }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ padding: '8px 10px', borderRadius: '8px', background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: '0.74rem', fontWeight: 700, marginBottom: '12px' }}>
+              Save once and every future scan adds this item in 1 beep!
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 800, color: '#334155', marginBottom: '4px' }}>
+                  Product Name *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder="e.g. Amul Taaza Milk / Balaji Wafers"
+                  value={learnModal.name}
+                  onChange={(e) => setLearnModal(prev => ({ ...prev, name: e.target.value }))}
+                  style={{ width: '100%', padding: '9px 11px', borderRadius: '8px', border: '1.5px solid #cbd5e1', fontSize: '0.88rem', boxSizing: 'border-box' }}
+                />
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '8px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 800, color: '#334155', marginBottom: '4px' }}>
+                    Selling Price (₹) *
+                  </label>
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="any"
+                    placeholder="e.g. 28"
+                    value={learnModal.sellingPrice}
+                    onChange={(e) => setLearnModal(prev => ({ ...prev, sellingPrice: e.target.value }))}
+                    style={{ width: '100%', padding: '9px 11px', borderRadius: '8px', border: '2px solid #16a34a', fontSize: '0.92rem', fontWeight: 900, boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 800, color: '#0f766e', marginBottom: '4px' }}>
+                    Cost Price (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder="Optional"
+                    value={learnModal.purchasePrice || ''}
+                    onChange={(e) => setLearnModal(prev => ({ ...prev, purchasePrice: e.target.value }))}
+                    style={{ width: '100%', padding: '9px 11px', borderRadius: '8px', border: '1.5px solid #5eead4', fontSize: '0.88rem', fontWeight: 700, boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 800, color: '#334155', marginBottom: '4px' }}>
+                    MRP (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    placeholder="Same as price"
+                    value={learnModal.mrp}
+                    onChange={(e) => setLearnModal(prev => ({ ...prev, mrp: e.target.value }))}
+                    style={{ width: '100%', padding: '9px 11px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.88rem', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 800, color: '#334155', marginBottom: '4px' }}>
+                    Pack Size / Weight
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="e.g. 100g, 500ml"
+                    value={learnModal.qnty}
+                    onChange={(e) => setLearnModal(prev => ({ ...prev, qnty: e.target.value }))}
+                    style={{ width: '100%', padding: '9px 11px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 800, color: '#334155', marginBottom: '4px' }}>
+                    Opening Stock Qty
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    value={learnModal.stockCount}
+                    onChange={(e) => setLearnModal(prev => ({ ...prev, stockCount: e.target.value }))}
+                    style={{ width: '100%', padding: '9px 11px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', boxSizing: 'border-box' }}
+                  />
+                </div>
+              </div>
+
+              {shopData?.canRequestCatalogItems !== false && !shopData?.canAddMasterProducts && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.76rem', color: '#475569', fontWeight: 700, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={Boolean(learnModal.submitToAdmin)}
+                    onChange={(e) => setLearnModal(prev => ({ ...prev, submitToAdmin: e.target.checked }))}
+                  />
+                  Also send to Admin for global Master Catalog
+                </label>
+              )}
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', marginTop: '14px' }}>
+              <button
+                type="submit"
+                disabled={isSavingLearnedItem}
+                style={{
+                  flex: 1,
+                  padding: '11px',
+                  borderRadius: '10px',
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #16a34a 0%, #15803d 100%)',
+                  color: '#fff',
+                  fontWeight: 900,
+                  fontSize: '0.88rem',
+                  cursor: isSavingLearnedItem ? 'wait' : 'pointer',
+                }}
+              >
+                {isSavingLearnedItem ? 'Saving…' : '✅ Save & Add to Bill'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const code = learnModal.barcode;
+                  setLearnModal(null);
+                  setCustomName(`Scanned Item (${code})`);
+                  setTimeout(() => customPriceInputRef.current?.focus(), 60);
+                }}
+                style={{
+                  padding: '11px 12px',
+                  borderRadius: '10px',
+                  border: '1px solid #cbd5e1',
+                  background: '#f8fafc',
+                  color: '#334155',
+                  fontWeight: 800,
+                  fontSize: '0.78rem',
+                  cursor: 'pointer',
+                }}
+              >
+                Use Once
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ================= ↩️ SALES RETURN / VOID / EXCHANGE MODAL ================= */}
+      {returnTargetOrder && (() => {
+        const po = returnTargetOrder;
+        const orderItems = Array.isArray(po.items) ? po.items : [];
+        const prevRet = Number(po.posReturn?.returnedAmount || 0);
+        const maxRemaining = Math.max(0, Math.round(((Number(po.totalAmount) || 0) - prevRet) * 100) / 100);
+        const grossSub = orderItems.reduce(
+          (s, it) => s + (Number(it.price ?? it.sellingPrice ?? 0) * (Number(it.qty) || 1)),
+          0
+        );
+        let previewRefund = 0;
+        if (returnType === 'void') {
+          previewRefund = maxRemaining;
+        } else {
+          orderItems.forEach((it, idx) => {
+            const rq = Number(returnQtyMap[idx]?.returnQty || 0);
+            if (rq > 0) {
+              previewRefund += Number(it.price ?? it.sellingPrice ?? 0) * rq;
+            }
+          });
+          if (grossSub > 0 && Number(po.totalAmount || 0) < grossSub) {
+            previewRefund = previewRefund * (Number(po.totalAmount || 0) / grossSub);
+          }
+          previewRefund = Math.min(maxRemaining, Math.round(previewRefund * 100) / 100);
+        }
+
+        return (
+          <div
+            onClick={() => setReturnTargetOrder(null)}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              background: 'rgba(15, 23, 42, 0.72)',
+              zIndex: 9999,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              padding: '16px',
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: '#ffffff',
+                borderRadius: '20px',
+                padding: '22px',
+                maxWidth: '470px',
+                width: '100%',
+                boxShadow: '0 25px 60px rgba(0,0,0,0.35)',
+                maxHeight: '92vh',
+                overflowY: 'auto',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '1.08rem', color: '#0f172a', fontWeight: 900 }}>
+                    ↩️ Return / Exchange / Void Bill
+                  </h3>
+                  <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '2px' }}>
+                    Bill #{po.offlineRef || String(po._id || '').slice(-5).toUpperCase()} • Paid ₹{po.totalAmount} ({po.paymentMethod})
+                    {prevRet > 0 ? ` • Already Returned: ₹${prevRet}` : ''}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setReturnTargetOrder(null)}
+                  style={{ border: 'none', background: 'transparent', fontSize: '1.15rem', cursor: 'pointer', color: '#64748b' }}
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Return Mode Toggle */}
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '12px' }}>
+                <button
+                  type="button"
+                  onClick={() => setReturnType('partial')}
+                  style={{
+                    padding: '8px',
+                    borderRadius: '10px',
+                    border: returnType === 'partial' ? '2px solid #ea580c' : '1px solid #cbd5e1',
+                    background: returnType === 'partial' ? '#fff7ed' : '#fff',
+                    color: returnType === 'partial' ? '#c2410c' : '#334155',
+                    fontWeight: 900,
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ↩️ Return Selected Items
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReturnType('void')}
+                  style={{
+                    padding: '8px',
+                    borderRadius: '10px',
+                    border: returnType === 'void' ? '2px solid #dc2626' : '1px solid #cbd5e1',
+                    background: returnType === 'void' ? '#fef2f2' : '#fff',
+                    color: returnType === 'void' ? '#b91c1c' : '#334155',
+                    fontWeight: 900,
+                    fontSize: '0.8rem',
+                    cursor: 'pointer',
+                  }}
+                >
+                  ❌ Full Void / Cancel Bill
+                </button>
+              </div>
+
+              {/* Items List for Partial Return */}
+              {returnType === 'partial' ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '210px', overflowY: 'auto', marginBottom: '12px' }}>
+                  {orderItems.map((it, idx) => {
+                    const maxQ = returnQtyMap[idx]?.maxQty || 0;
+                    const curQ = returnQtyMap[idx]?.returnQty || 0;
+                    const unitP = Number(it.price ?? it.sellingPrice ?? 0);
+                    return (
+                      <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', padding: '8px 10px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
+                        <div style={{ minWidth: 0, flex: 1 }}>
+                          <div style={{ fontWeight: 800, fontSize: '0.82rem', color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {it.name}
+                          </div>
+                          <div style={{ fontSize: '0.72rem', color: '#64748b' }}>
+                            ₹{unitP} × {it.qty} billed {maxQ < (Number(it.qty) || 1) ? `(Max return: ${maxQ})` : ''}
+                          </div>
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <button
+                            type="button"
+                            disabled={maxQ <= 0 || curQ <= 0}
+                            onClick={() => setReturnQtyMap(prev => ({
+                              ...prev,
+                              [idx]: { ...prev[idx], returnQty: Math.max(0, Math.round((curQ - 1) * 1000) / 1000) },
+                            }))}
+                            style={{ width: '26px', height: '26px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', fontWeight: 900, cursor: 'pointer' }}
+                          >
+                            −
+                          </button>
+                          <input
+                            type="number"
+                            min="0"
+                            max={maxQ}
+                            step="any"
+                            disabled={maxQ <= 0}
+                            value={curQ}
+                            onChange={(e) => {
+                              const v = Math.min(maxQ, Math.max(0, Number(e.target.value) || 0));
+                              setReturnQtyMap(prev => ({ ...prev, [idx]: { ...prev[idx], returnQty: v } }));
+                            }}
+                            style={{ width: '48px', textAlign: 'center', padding: '4px', borderRadius: '6px', border: '1px solid #cbd5e1', fontWeight: 900, fontSize: '0.82rem' }}
+                          />
+                          <button
+                            type="button"
+                            disabled={maxQ <= 0 || curQ >= maxQ}
+                            onClick={() => setReturnQtyMap(prev => ({
+                              ...prev,
+                              [idx]: { ...prev[idx], returnQty: Math.min(maxQ, Math.round((curQ + 1) * 1000) / 1000) },
+                            }))}
+                            style={{ width: '26px', height: '26px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', fontWeight: 900, cursor: 'pointer' }}
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div style={{ padding: '10px 12px', borderRadius: '10px', background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: '0.8rem', fontWeight: 700, marginBottom: '12px' }}>
+                  Full Void marks this entire bill as <strong>Voided ❌</strong>, restores all remaining stock to inventory, and reverses ₹{maxRemaining} from today&apos;s register{po.paymentMethod === 'KHATA' ? ' & customer Khata' : ''}.
+                </div>
+              )}
+
+              {/* Refund Mode */}
+              <div style={{ marginBottom: '10px' }}>
+                <div style={{ fontSize: '0.75rem', fontWeight: 800, color: '#334155', marginBottom: '5px' }}>
+                  Refund / Adjustment Method
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '6px' }}>
+                  {[
+                    { id: 'CASH', label: '💵 Cash' },
+                    { id: 'UPI', label: '📱 UPI' },
+                    { id: 'KHATA_ADJUST', label: '📒 Khata' },
+                  ].map(rm => (
+                    <button
+                      key={rm.id}
+                      type="button"
+                      onClick={() => setReturnRefundMode(rm.id)}
+                      style={{
+                        padding: '8px 4px',
+                        borderRadius: '8px',
+                        border: returnRefundMode === rm.id ? '2px solid #0f172a' : '1px solid #cbd5e1',
+                        background: returnRefundMode === rm.id ? '#0f172a' : '#fff',
+                        color: returnRefundMode === rm.id ? '#fff' : '#334155',
+                        fontWeight: 800,
+                        fontSize: '0.76rem',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      {rm.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <input
+                type="text"
+                placeholder="Reason (optional, e.g. Damaged pack, Exchange)"
+                value={returnReason}
+                onChange={(e) => setReturnReason(e.target.value)}
+                style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.82rem', marginBottom: '12px', boxSizing: 'border-box' }}
+              />
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <button
+                  type="button"
+                  disabled={isProcessingReturn || previewRefund <= 0}
+                  onClick={() => handleConfirmReturn({ startExchange: false })}
+                  style={{
+                    width: '100%',
+                    padding: '11px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: previewRefund <= 0 ? '#94a3b8' : (returnType === 'void' ? '#dc2626' : '#ea580c'),
+                    color: '#fff',
+                    fontWeight: 900,
+                    fontSize: '0.88rem',
+                    cursor: previewRefund <= 0 ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {isProcessingReturn
+                    ? 'Processing…'
+                    : returnType === 'void'
+                      ? `❌ Void Bill & Restore Stock (₹${previewRefund})`
+                      : `↩️ Confirm Return & Restore Stock (₹${previewRefund})`}
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isProcessingReturn || previewRefund <= 0}
+                  onClick={() => handleConfirmReturn({ startExchange: true })}
+                  style={{
+                    width: '100%',
+                    padding: '10px',
+                    borderRadius: '10px',
+                    border: '1.5px solid #2563eb',
+                    background: '#eff6ff',
+                    color: '#1d4ed8',
+                    fontWeight: 900,
+                    fontSize: '0.84rem',
+                    cursor: previewRefund <= 0 ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  🔁 Return &amp; Exchange Into New Bill (-₹{previewRefund} Credit)
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* 🧮 DAY-CLOSE CASH REGISTER (Z-REPORT) & PETTY EXPENSES MODAL */}
+      {showRegisterModal && (
+        <div
+          className="pos-no-print"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.72)',
+            zIndex: 10050,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+          onClick={() => setShowRegisterModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#fff',
+              width: '100%',
+              maxWidth: '580px',
+              borderRadius: '18px',
+              padding: '20px',
+              boxShadow: '0 25px 60px rgba(0,0,0,0.35)',
+              maxHeight: '92vh',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '1.12rem', fontWeight: 900, color: '#0f172a' }}>
+                  🧮 Day Cash Register &amp; Z-Report
+                </h3>
+                <div style={{ fontSize: '0.74rem', color: '#64748b' }}>
+                  Date: <strong>{todayRegister?.dateKey || getIstDateKeyClient()}</strong> • Status:{' '}
+                  <strong style={{ color: todayRegister?.status === 'CLOSED' ? '#dc2626' : '#16a34a' }}>
+                    {todayRegister?.status === 'CLOSED' ? '🔒 CLOSED' : '🟢 OPEN'}
+                  </strong>
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: '6px' }}>
+                <button
+                  type="button"
+                  onClick={() => setRegisterModalTab('today')}
+                  style={{ padding: '6px 10px', borderRadius: '8px', border: 'none', background: registerModalTab === 'today' ? '#0f172a' : '#f1f5f9', color: registerModalTab === 'today' ? '#fff' : '#334155', fontWeight: 800, fontSize: '0.76rem', cursor: 'pointer' }}
+                >
+                  Today's Drawer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRegisterModalTab('history')}
+                  style={{ padding: '6px 10px', borderRadius: '8px', border: 'none', background: registerModalTab === 'history' ? '#0f172a' : '#f1f5f9', color: registerModalTab === 'history' ? '#fff' : '#334155', fontWeight: 800, fontSize: '0.76rem', cursor: 'pointer' }}
+                >
+                  📜 Z-Reports ({registerHistory.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowRegisterModal(false)}
+                  style={{ border: 'none', background: '#f1f5f9', borderRadius: '8px', padding: '6px 10px', cursor: 'pointer', fontWeight: 900 }}
+                >
+                  ✕
+                </button>
+              </div>
+            </div>
+
+            {registerModalTab === 'today' ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                {/* 1. Opening Cash Float */}
+                <form onSubmit={handleSaveOpeningCash} style={{ display: 'flex', gap: '8px', alignItems: 'center', background: '#f8fafc', padding: '10px 12px', borderRadius: '12px', border: '1px solid #e2e8f0', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#334155' }}>🏦 Opening Drawer Cash (₹):</span>
+                  <input
+                    type="number"
+                    min="0"
+                    step="any"
+                    disabled={todayRegister?.status === 'CLOSED'}
+                    placeholder="e.g. 1000"
+                    value={openingCashInput}
+                    onChange={(e) => setOpeningCashInput(e.target.value)}
+                    style={{ width: '110px', padding: '7px 9px', borderRadius: '8px', border: '1.5px solid #cbd5e1', fontWeight: 900, fontSize: '0.88rem' }}
+                  />
+                  {todayRegister?.status !== 'CLOSED' && (
+                    <button
+                      type="submit"
+                      disabled={isSavingRegister}
+                      style={{ padding: '7px 12px', borderRadius: '8px', border: 'none', background: '#0f172a', color: '#fff', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+                    >
+                      Save Float
+                    </button>
+                  )}
+                </form>
+
+                {/* 2. Expected Cash Formula Breakdown */}
+                <div style={{ background: 'linear-gradient(135deg, #f0fdf4 0%, #dcfce7 100%)', border: '1.5px solid #86efac', borderRadius: '12px', padding: '12px 14px', fontSize: '0.82rem' }}>
+                  <div style={{ fontWeight: 900, color: '#166534', marginBottom: '6px' }}>💵 Live Cash Drawer Calculation</div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
+                    <span>(+) Opening Drawer Cash</span>
+                    <strong>₹{drawerStats.openingCash}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
+                    <span>(+) Cash Sales Today ({todayStats.count} bills total)</span>
+                    <strong>+₹{drawerStats.cashSalesGross}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
+                    <span>(+) Cash Khata Collected Today</span>
+                    <strong>+₹{drawerStats.cashKhataCollected}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px', color: '#b91c1c' }}>
+                    <span>(−) Cash Refunds / Returns</span>
+                    <strong>−₹{drawerStats.cashRefundsToday}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px', color: '#b91c1c' }}>
+                    <span>(−) Cash Petty Expenses</span>
+                    <strong>−₹{drawerStats.cashExpenses}</strong>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', borderTop: '1.5px dashed #16a34a', paddingTop: '6px', fontSize: '1rem', fontWeight: 900, color: '#064e3b' }}>
+                    <span>= Expected Cash in Drawer</span>
+                    <span>₹{drawerStats.expectedCash}</span>
+                  </div>
+                  <div style={{ marginTop: '6px', fontSize: '0.73rem', color: '#166534', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
+                    <span>📱 UPI Sales: ₹{todayStats.upiTotal}</span>
+                    <span>📒 Khata Given: ₹{todayStats.khataGivenToday}</span>
+                    <span>📱 UPI Khata Collected: ₹{drawerStats.upiKhataCollected}</span>
+                    {effectivePerms.canViewProfit && <span>📈 Est. Profit: ₹{todayStats.totalProfitToday}</span>}
+                  </div>
+                </div>
+
+                {/* 3. Petty Expenses Recorder */}
+                <div style={{ border: '1px solid #e2e8f0', borderRadius: '12px', padding: '12px' }}>
+                  <div style={{ fontWeight: 900, fontSize: '0.84rem', color: '#0f172a', marginBottom: '8px' }}>
+                    💸 Petty Counter Expenses (Chai, Ice, Packaging, Porter)
+                  </div>
+                  {todayRegister?.status !== 'CLOSED' && (
+                    <form onSubmit={handleAddPettyExpense} style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '10px' }}>
+                      <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                        {['Tea / Snacks', 'Milk / Ice', 'Packaging', 'Porter / Auto', 'Misc'].map(cat => (
+                          <button
+                            key={cat}
+                            type="button"
+                            onClick={() => setExpenseForm(prev => ({ ...prev, category: cat, title: prev.title || cat }))}
+                            style={{
+                              padding: '3px 8px',
+                              borderRadius: '999px',
+                              border: expenseForm.category === cat ? '1px solid #0f172a' : '1px solid #cbd5e1',
+                              background: expenseForm.category === cat ? '#0f172a' : '#f8fafc',
+                              color: expenseForm.category === cat ? '#fff' : '#475569',
+                              fontSize: '0.7rem',
+                              fontWeight: 800,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            {cat}
+                          </button>
+                        ))}
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1.6fr 0.8fr 0.8fr auto', gap: '6px' }}>
+                        <input
+                          type="text"
+                          placeholder="Expense description..."
+                          value={expenseForm.title}
+                          onChange={(e) => setExpenseForm(prev => ({ ...prev, title: e.target.value }))}
+                          style={{ padding: '7px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                        />
+                        <input
+                          type="number"
+                          min="1"
+                          step="any"
+                          placeholder="₹ Amt"
+                          value={expenseForm.amount}
+                          onChange={(e) => setExpenseForm(prev => ({ ...prev, amount: e.target.value }))}
+                          style={{ padding: '7px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.82rem', fontWeight: 800 }}
+                        />
+                        <select
+                          value={expenseForm.paymentMode}
+                          onChange={(e) => setExpenseForm(prev => ({ ...prev, paymentMode: e.target.value }))}
+                          style={{ padding: '7px 6px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.78rem', fontWeight: 700 }}
+                        >
+                          <option value="CASH">💵 Cash</option>
+                          <option value="UPI">📱 UPI</option>
+                        </select>
+                        <button
+                          type="submit"
+                          disabled={isSavingRegister}
+                          style={{ padding: '7px 12px', borderRadius: '8px', border: 'none', background: '#dc2626', color: '#fff', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+                        >
+                          + Add
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  {drawerStats.expenses.length === 0 ? (
+                    <div style={{ fontSize: '0.75rem', color: '#64748b' }}>No petty expenses logged today.</div>
+                  ) : (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '5px', maxHeight: '130px', overflowY: 'auto' }}>
+                      {drawerStats.expenses.map((ex, i) => (
+                        <div key={ex._id || i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.78rem', padding: '5px 8px', background: '#f8fafc', borderRadius: '8px' }}>
+                          <span>
+                            <strong>{ex.title}</strong> <span style={{ color: '#64748b' }}>({ex.category} • {ex.paymentMode})</span>
+                          </span>
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                            <strong style={{ color: '#dc2626' }}>−₹{ex.amount}</strong>
+                            {todayRegister?.status !== 'CLOSED' && ex._id && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteExpense(ex._id)}
+                                style={{ border: 'none', background: 'transparent', color: '#94a3b8', cursor: 'pointer', fontWeight: 900 }}
+                              >
+                                ✕
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* 4. Close Day / Z-Report Action */}
+                <div style={{ background: '#f8fafc', border: '1px solid #cbd5e1', borderRadius: '12px', padding: '12px' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: '8px', marginBottom: '8px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 800, color: '#334155', marginBottom: '3px' }}>
+                        Counted Cash in Drawer (₹)
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="any"
+                        disabled={todayRegister?.status === 'CLOSED'}
+                        placeholder={String(drawerStats.expectedCash)}
+                        value={closingCashInput}
+                        onChange={(e) => setClosingCashInput(e.target.value)}
+                        style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '2px solid #0f172a', fontWeight: 900, fontSize: '0.92rem', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '0.74rem', fontWeight: 800, color: '#334155', marginBottom: '3px' }}>
+                        Day Close Remarks
+                      </label>
+                      <input
+                        type="text"
+                        disabled={todayRegister?.status === 'CLOSED'}
+                        placeholder="Optional handover note..."
+                        value={closingNotes}
+                        onChange={(e) => setClosingNotes(e.target.value)}
+                        style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.82rem', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                  </div>
+
+                  {closingCashInput !== '' && (() => {
+                    const variance = Math.round(((Number(closingCashInput) || 0) - drawerStats.expectedCash) * 100) / 100;
+                    const matched = Math.abs(variance) < 0.01;
+                    return (
+                      <div style={{
+                        padding: '6px 10px',
+                        borderRadius: '8px',
+                        marginBottom: '10px',
+                        fontSize: '0.78rem',
+                        fontWeight: 900,
+                        background: matched ? '#dcfce7' : (variance < 0 ? '#fee2e2' : '#dbeafe'),
+                        color: matched ? '#166534' : (variance < 0 ? '#b91c1c' : '#1e40af'),
+                      }}>
+                        {matched
+                          ? '✅ Drawer Cash Matches Expected Total Exactly!'
+                          : variance < 0
+                            ? `⚠️ Cash Short by ₹${Math.abs(variance)}`
+                            : `ℹ️ Excess Cash by +₹${variance}`}
+                      </div>
+                    );
+                  })()}
+
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    {todayRegister?.status === 'CLOSED' ? (
+                      <button
+                        type="button"
+                        onClick={handleReopenRegister}
+                        style={{ flex: 1, padding: '10px', borderRadius: '10px', border: '1px solid #f59e0b', background: '#fffbeb', color: '#92400e', fontWeight: 900, fontSize: '0.84rem', cursor: 'pointer' }}
+                      >
+                        🔓 Reopen Register
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isSavingRegister}
+                        onClick={handleCloseDayRegister}
+                        style={{ flex: 1, padding: '10px', borderRadius: '10px', border: 'none', background: '#0f172a', color: '#fff', fontWeight: 900, fontSize: '0.84rem', cursor: 'pointer' }}
+                      >
+                        🔒 Close Day &amp; Save Z-Report
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handlePrintZReport}
+                      style={{ padding: '10px 14px', borderRadius: '10px', border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', fontWeight: 900, fontSize: '0.84rem', cursor: 'pointer' }}
+                    >
+                      🖨️ Print Z-Report
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', maxHeight: '62vh', overflowY: 'auto' }}>
+                {registerHistory.length === 0 ? (
+                  <div style={{ padding: '24px', textAlign: 'center', color: '#64748b', fontSize: '0.84rem' }}>
+                    No past register sessions saved yet.
+                  </div>
+                ) : registerHistory.map((sess) => (
+                  <div key={sess._id || sess.dateKey} style={{ padding: '10px 12px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#f8fafc', fontSize: '0.8rem' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 900, color: '#0f172a' }}>
+                      <span>📅 {sess.dateKey} ({sess.status})</span>
+                      <span>Expected ₹{sess.expectedCash || 0} • Counted ₹{sess.actualClosingCash ?? '—'}</span>
+                    </div>
+                    <div style={{ fontSize: '0.73rem', color: '#475569', marginTop: '3px', display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                      <span>Variance: <strong style={{ color: (sess.cashVariance || 0) < 0 ? '#dc2626' : '#16a34a' }}>{(sess.cashVariance || 0) >= 0 ? '+' : ''}₹{sess.cashVariance || 0}</strong></span>
+                      <span>Opening: ₹{sess.openingCash || 0}</span>
+                      {sess.closingSummary?.cashSales != null && <span>Cash Sales: ₹{sess.closingSummary.cashSales}</span>}
+                      {sess.closingSummary?.upiSales != null && <span>UPI: ₹{sess.closingSummary.upiSales}</span>}
+                      {effectivePerms.canViewProfit && sess.closingSummary?.netProfit != null && <span>Profit: ₹{sess.closingSummary.netProfit}</span>}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 👥 CASHIER / STAFF PIN SWITCHER & PERMISSIONS MODAL */}
+      {showStaffModal && (
+        <div
+          className="pos-no-print"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.72)',
+            zIndex: 10060,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+          onClick={() => setShowStaffModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#fff',
+              width: '100%',
+              maxWidth: '520px',
+              borderRadius: '18px',
+              padding: '20px',
+              boxShadow: '0 25px 60px rgba(0,0,0,0.35)',
+              maxHeight: '90vh',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <h3 style={{ margin: 0, fontSize: '1.08rem', fontWeight: 900, color: '#0f172a' }}>
+                👥 Counter Operator &amp; Staff PINs
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowStaffModal(false)}
+                style={{ border: 'none', background: '#f1f5f9', borderRadius: '8px', padding: '5px 10px', cursor: 'pointer', fontWeight: 900 }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: '8px', marginBottom: '14px' }}>
+              <button
+                type="button"
+                onClick={() => setStaffModalTab('switch')}
+                style={{ flex: 1, padding: '8px', borderRadius: '9px', border: 'none', background: staffModalTab === 'switch' ? '#0f172a' : '#f1f5f9', color: staffModalTab === 'switch' ? '#fff' : '#334155', fontWeight: 800, fontSize: '0.8rem', cursor: 'pointer' }}
+              >
+                🔄 Switch Operator
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!isOwnerMode) {
+                    requestOwnerOverride('Enter Owner PIN to Manage Staff', () => setStaffModalTab('manage'));
+                  } else {
+                    setStaffModalTab('manage');
+                  }
+                }}
+                style={{ flex: 1, padding: '8px', borderRadius: '9px', border: 'none', background: staffModalTab === 'manage' ? '#0f172a' : '#f1f5f9', color: staffModalTab === 'manage' ? '#fff' : '#334155', fontWeight: 800, fontSize: '0.8rem', cursor: 'pointer' }}
+              >
+                ⚙️ Manage Staff &amp; Owner PIN
+              </button>
+            </div>
+
+            {staffModalTab === 'switch' ? (
+              <div>
+                <div style={{ fontSize: '0.78rem', color: '#475569', marginBottom: '10px' }}>
+                  Active Operator: <strong style={{ color: '#0f172a' }}>{isOwnerMode ? '👑 Owner (Full Control)' : `👤 ${effectivePerms.cashierName} (${effectivePerms.role})`}</strong>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))', gap: '8px', marginBottom: '12px' }}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!ownerPinSet) {
+                        setActiveCashier(null);
+                        setShowStaffModal(false);
+                        toast('👑 Switched to Owner Mode');
+                      } else {
+                        setSwitchTarget('OWNER');
+                        setSwitchPinInput('');
+                      }
+                    }}
+                    style={{
+                      padding: '10px',
+                      borderRadius: '10px',
+                      border: isOwnerMode ? '2px solid #7c3aed' : '1px solid #cbd5e1',
+                      background: isOwnerMode ? '#f5f3ff' : '#fff',
+                      textAlign: 'left',
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <div style={{ fontWeight: 900, fontSize: '0.84rem', color: '#0f172a' }}>👑 Owner</div>
+                    <div style={{ fontSize: '0.7rem', color: '#64748b' }}>{ownerPinSet ? '🔐 PIN Protected' : 'Full Access'}</div>
+                  </button>
+
+                  {posStaffList.filter(s => s.isActive !== false).map(s => (
+                    <button
+                      key={s._id}
+                      type="button"
+                      onClick={() => {
+                        setSwitchTarget(s);
+                        setSwitchPinInput('');
+                      }}
+                      style={{
+                        padding: '10px',
+                        borderRadius: '10px',
+                        border: String(resolvedActiveStaff?._id) === String(s._id) ? '2px solid #ea580c' : '1px solid #cbd5e1',
+                        background: String(resolvedActiveStaff?._id) === String(s._id) ? '#fff7ed' : '#fff',
+                        textAlign: 'left',
+                        cursor: 'pointer',
+                      }}
+                    >
+                      <div style={{ fontWeight: 900, fontSize: '0.84rem', color: '#0f172a' }}>👤 {s.name}</div>
+                      <div style={{ fontSize: '0.7rem', color: '#64748b' }}>{s.role} • Max Disc ₹{s.maxDiscountAmount}</div>
+                    </button>
+                  ))}
+                </div>
+
+                {switchTarget && (
+                  <form onSubmit={handleConfirmSwitchCashier} style={{ background: '#f8fafc', padding: '12px', borderRadius: '12px', border: '1.5px solid #0f172a', display: 'flex', gap: '8px', alignItems: 'center' }}>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ fontSize: '0.76rem', fontWeight: 800, marginBottom: '4px' }}>
+                        Enter PIN for {switchTarget === 'OWNER' ? '👑 Owner' : `👤 ${switchTarget.name}`}:
+                      </div>
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        maxLength={6}
+                        autoFocus
+                        placeholder="4-6 digit PIN"
+                        value={switchPinInput}
+                        onChange={(e) => setSwitchPinInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        style={{ width: '100%', padding: '8px 10px', borderRadius: '8px', border: '1px solid #cbd5e1', fontWeight: 900, fontSize: '1rem', letterSpacing: '4px', boxSizing: 'border-box' }}
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      style={{ padding: '10px 14px', borderRadius: '8px', border: 'none', background: '#16a34a', color: '#fff', fontWeight: 900, cursor: 'pointer', marginTop: '18px' }}
+                    >
+                      Unlock
+                    </button>
+                  </form>
+                )}
+              </div>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                {/* Owner PIN Config */}
+                <form onSubmit={handleSaveOwnerPin} style={{ background: '#f5f3ff', border: '1px solid #ddd6fe', borderRadius: '12px', padding: '12px' }}>
+                  <div style={{ fontWeight: 900, fontSize: '0.82rem', color: '#5b21b6', marginBottom: '6px' }}>
+                    🔐 Owner Master PIN {ownerPinSet ? '(Currently Active)' : '(Recommended when hiring Cashiers)'}
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: ownerPinSet ? '1fr 1fr auto' : '1fr auto', gap: '6px' }}>
+                    {ownerPinSet && (
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        placeholder="Current PIN"
+                        value={ownerPinForm.currentPin}
+                        onChange={(e) => setOwnerPinForm(prev => ({ ...prev, currentPin: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+                        style={{ padding: '7px 9px', borderRadius: '8px', border: '1px solid #c4b5fd', fontSize: '0.82rem' }}
+                      />
+                    )}
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      placeholder={ownerPinSet ? 'New 4-6 digit PIN (blank clears)' : 'Set 4-6 digit Owner PIN'}
+                      value={ownerPinForm.newPin}
+                      onChange={(e) => setOwnerPinForm(prev => ({ ...prev, newPin: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+                      style={{ padding: '7px 9px', borderRadius: '8px', border: '1px solid #c4b5fd', fontSize: '0.82rem' }}
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSavingStaff}
+                      style={{ padding: '7px 12px', borderRadius: '8px', border: 'none', background: '#6d28d9', color: '#fff', fontWeight: 800, fontSize: '0.78rem', cursor: 'pointer' }}
+                    >
+                      Save PIN
+                    </button>
+                  </div>
+                </form>
+
+                {/* Add Staff Form */}
+                <form onSubmit={handleCreatePosStaff} style={{ border: '1px solid #e2e8f0', borderRadius: '12px', padding: '12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  <div style={{ fontWeight: 900, fontSize: '0.82rem', color: '#0f172a' }}>➕ Add Cashier / Manager</div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr 0.8fr', gap: '6px' }}>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Staff Name"
+                      value={newStaffForm.name}
+                      onChange={(e) => setNewStaffForm(prev => ({ ...prev, name: e.target.value }))}
+                      style={{ padding: '7px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
+                    />
+                    <select
+                      value={newStaffForm.role}
+                      onChange={(e) => setNewStaffForm(prev => ({ ...prev, role: e.target.value }))}
+                      style={{ padding: '7px 6px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.8rem', fontWeight: 700 }}
+                    >
+                      <option value="CASHIER">Cashier</option>
+                      <option value="MANAGER">Manager</option>
+                    </select>
+                    <input
+                      type="password"
+                      inputMode="numeric"
+                      required
+                      placeholder="4-6 digit PIN"
+                      value={newStaffForm.pin}
+                      onChange={(e) => setNewStaffForm(prev => ({ ...prev, pin: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+                      style={{ padding: '7px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
+                    />
+                  </div>
+                  <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', fontSize: '0.74rem', alignItems: 'center' }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '4px', fontWeight: 700 }}>
+                      Max Disc ₹:
+                      <input
+                        type="number"
+                        min="0"
+                        value={newStaffForm.maxDiscountAmount}
+                        onChange={(e) => setNewStaffForm(prev => ({ ...prev, maxDiscountAmount: e.target.value }))}
+                        style={{ width: '60px', padding: '3px 6px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                      />
+                    </label>
+                    <label><input type="checkbox" checked={newStaffForm.canEditPrice} onChange={(e) => setNewStaffForm(prev => ({ ...prev, canEditPrice: e.target.checked }))} /> Edit Price</label>
+                    <label><input type="checkbox" checked={newStaffForm.canVoidOrReturn} onChange={(e) => setNewStaffForm(prev => ({ ...prev, canVoidOrReturn: e.target.checked }))} /> Return/Void</label>
+                    <label><input type="checkbox" checked={newStaffForm.canViewProfit} onChange={(e) => setNewStaffForm(prev => ({ ...prev, canViewProfit: e.target.checked }))} /> View Profit</label>
+                    <label><input type="checkbox" checked={newStaffForm.canCloseRegister} onChange={(e) => setNewStaffForm(prev => ({ ...prev, canCloseRegister: e.target.checked }))} /> Close Drawer</label>
+                  </div>
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    {ownerPinSet && (
+                      <input
+                        type="password"
+                        inputMode="numeric"
+                        required
+                        placeholder="Verify Owner PIN"
+                        value={newStaffForm.ownerPin}
+                        onChange={(e) => setNewStaffForm(prev => ({ ...prev, ownerPin: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+                        style={{ flex: 1, padding: '7px 9px', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
+                      />
+                    )}
+                    <button
+                      type="submit"
+                      disabled={isSavingStaff}
+                      style={{ flex: 1, padding: '8px', borderRadius: '8px', border: 'none', background: '#16a34a', color: '#fff', fontWeight: 900, fontSize: '0.8rem', cursor: 'pointer' }}
+                    >
+                      Save Staff Member
+                    </button>
+                  </div>
+                </form>
+
+                {/* Existing Staff List */}
+                {posStaffList.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    {posStaffList.map(s => (
+                      <div key={s._id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '8px 10px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '0.78rem' }}>
+                        <div>
+                          <strong>{s.name}</strong> ({s.role}) • Max Disc ₹{s.maxDiscountAmount}
+                          <div style={{ fontSize: '0.68rem', color: '#64748b' }}>
+                            {[
+                              s.canEditPrice ? 'Price Edit' : null,
+                              s.canVoidOrReturn ? 'Return/Void' : null,
+                              s.canViewProfit ? 'Profit' : null,
+                              s.canCloseRegister ? 'Close Drawer' : null,
+                            ].filter(Boolean).join(' • ') || 'Restricted Billing Only'}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePosStaff(s._id)}
+                          style={{ border: 'none', background: '#fee2e2', color: '#b91c1c', borderRadius: '6px', padding: '4px 8px', fontWeight: 800, fontSize: '0.72rem', cursor: 'pointer' }}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 🔐 OWNER PIN OVERRIDE MODAL */}
+      {ownerOverridePrompt && (
+        <div
+          className="pos-no-print"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(15, 23, 42, 0.78)',
+            zIndex: 10070,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '16px',
+          }}
+          onClick={() => setOwnerOverridePrompt(null)}
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!shopData?._id) return;
+              if (hashPosPinLocal(shopData._id, ownerOverridePrompt.pin) === ownerPosPinHash) {
+                const cb = ownerOverridePrompt.onSuccess;
+                setOwnerOverridePrompt(null);
+                cb?.();
+              } else {
+                toast('Invalid Owner Master PIN', 'error');
+              }
+            }}
+            style={{
+              background: '#fff',
+              width: '100%',
+              maxWidth: '360px',
+              borderRadius: '16px',
+              padding: '20px',
+              boxShadow: '0 25px 60px rgba(0,0,0,0.4)',
+            }}
+          >
+            <h4 style={{ margin: '0 0 6px', fontSize: '1rem', fontWeight: 900, color: '#0f172a' }}>
+              🔐 Owner PIN Required
+            </h4>
+            <div style={{ fontSize: '0.8rem', color: '#475569', marginBottom: '12px' }}>
+              {ownerOverridePrompt.title}
+            </div>
+            <input
+              type="password"
+              inputMode="numeric"
+              autoFocus
+              maxLength={6}
+              placeholder="Enter Owner PIN"
+              value={ownerOverridePrompt.pin}
+              onChange={(e) => setOwnerOverridePrompt(prev => ({ ...prev, pin: e.target.value.replace(/\D/g, '').slice(0, 6) }))}
+              style={{ width: '100%', padding: '10px 12px', borderRadius: '10px', border: '2px solid #7c3aed', fontWeight: 900, fontSize: '1.1rem', letterSpacing: '5px', textAlign: 'center', boxSizing: 'border-box', marginBottom: '12px' }}
+            />
+            <div style={{ display: 'flex', gap: '8px' }}>
+              <button
+                type="submit"
+                style={{ flex: 1, padding: '10px', borderRadius: '10px', border: 'none', background: '#6d28d9', color: '#fff', fontWeight: 900, cursor: 'pointer' }}
+              >
+                Authorize
+              </button>
+              <button
+                type="button"
+                onClick={() => setOwnerOverridePrompt(null)}
+                style={{ padding: '10px 14px', borderRadius: '10px', border: 'none', background: '#f1f5f9', color: '#334155', fontWeight: 800, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* STRICT THERMAL ROLL PRINT STYLES & RESPONSIVE PC WORKSPACE */}
       <style>{`
