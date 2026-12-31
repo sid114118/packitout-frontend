@@ -188,6 +188,13 @@ export async function savePosSnapshot(shopId, payload) {
       if (phone && paid > 0) {
         pendingKhataDeltas.set(phone, r2((pendingKhataDeltas.get(phone) || 0) - paid));
       }
+    } else if (job.type === 'PURCHASE_STOCK_IN') {
+      const lines = job.payload?.items || [];
+      for (const line of lines) {
+        if (!line?.productId) continue;
+        const pid = String(line.productId);
+        pendingStockDeductions.set(pid, r3((pendingStockDeductions.get(pid) || 0) - (Number(line.qty) || 0)));
+      }
     }
   }
 
@@ -213,10 +220,10 @@ export async function savePosSnapshot(shopId, payload) {
 
       const pendingDeduction = pendingStockDeductions.get(pid) || 0;
       const serverStock = Number(item.stockCount) || 0;
-      const adjustedStock = pendingDeduction > 0 ? Math.max(0, r3(serverStock - pendingDeduction)) : serverStock;
+      const adjustedStock = pendingDeduction !== 0 ? Math.max(0, r3(serverStock - pendingDeduction)) : serverStock;
       const adjustedInStock = (isStockMode && pendingDeduction > 0 && adjustedStock === 0)
         ? false
-        : (item.inStock !== false);
+        : (pendingDeduction < 0 ? true : (item.inStock !== false));
 
       invStore.put({
         key,
@@ -235,6 +242,8 @@ export async function savePosSnapshot(shopId, payload) {
         sellingPrice: Number(item.sellingPrice ?? item.mrp ?? 0),
         purchasePrice: Number(item.purchasePrice) || 0,
         stockCount: adjustedStock,
+        minStockLevel: Number(item.minStockLevel ?? 5),
+        expiryDate: item.expiryDate || null,
         inStock: adjustedInStock,
         isLocalBarcodeItem: Boolean(item.isLocalBarcodeItem),
       });
@@ -321,6 +330,7 @@ export async function savePosSnapshot(shopId, payload) {
       ? (prevMeta.todayRegister ?? payload.todayRegister ?? null)
       : (payload.todayRegister !== undefined ? payload.todayRegister : (prevMeta.todayRegister ?? null)),
     todayKhataCollections: payload.todayKhataCollections || prevMeta.todayKhataCollections || { cash: 0, upi: 0 },
+    suppliers: Array.isArray(payload.suppliers) ? payload.suppliers : (prevMeta.suppliers || []),
   });
 
   await txDone(tx);
@@ -349,6 +359,8 @@ export async function getLocalInventory(shopId) {
       sellingPrice: r.sellingPrice,
       purchasePrice: Number(r.purchasePrice) || 0,
       stockCount: r.stockCount,
+      minStockLevel: Number(r.minStockLevel ?? 5),
+      expiryDate: r.expiryDate || null,
       inStock: r.inStock !== false,
       isLocalBarcodeItem: Boolean(r.isLocalBarcodeItem),
     }));
@@ -382,6 +394,8 @@ export async function findLocalByBarcode(shopId, rawCode) {
       sellingPrice: r.sellingPrice,
       purchasePrice: Number(r.purchasePrice) || 0,
       stockCount: r.stockCount,
+      minStockLevel: Number(r.minStockLevel ?? 5),
+      expiryDate: r.expiryDate || null,
       inStock: r.inStock !== false,
       isLocalBarcodeItem: Boolean(r.isLocalBarcodeItem),
     };
@@ -969,4 +983,81 @@ export async function queueCashRegisterActionLocal(shopId, {
 
   await txDone(tx);
   return { todayRegister: updatedRegister, clientMutationId: mutId };
+}
+
+// --- PURCHASE STOCK-IN LOCAL CACHE + SYNC QUEUE (Phase 4A) ---
+export async function applyPurchaseStockInLocal(shopId, {
+  clientMutationId,
+  purchasePayload,
+}) {
+  if (!shopId || !purchasePayload || !isPosDbSupported()) return null;
+  const sid = String(shopId);
+  const mutId = clientMutationId || generateClientId('pur');
+  const db = await openPosDb();
+  const tx = db.transaction(['inventory', 'sync_meta', 'sync_outbox'], 'readwrite');
+  const invStore = tx.objectStore('inventory');
+  const metaStore = tx.objectStore('sync_meta');
+  const outboxStore = tx.objectStore('sync_outbox');
+
+  const inventoryUpdates = [];
+  for (const line of purchasePayload.items || []) {
+    const pid = String(line?.productId || '');
+    if (!pid) continue;
+    const key = `${sid}::${pid}`;
+    const existing = await reqToPromise(invStore.get(key));
+    const qty = Math.max(0.01, r3(Number(line.qty) || 0));
+    const nextStock = r3((Number(existing?.stockCount) || 0) + qty);
+    const nextCost = Number(line.purchasePrice) > 0 ? r2(line.purchasePrice) : Number(existing?.purchasePrice || 0);
+    const nextSell = Number(line.sellingPrice) > 0 ? r2(line.sellingPrice) : Number(existing?.sellingPrice ?? line.mrp ?? 0);
+    const nextExp = line.expiryDate || existing?.expiryDate || null;
+
+    invStore.put({
+      key,
+      shopId: sid,
+      productId: pid,
+      name: line.name || existing?.name || '',
+      brand: line.brand || existing?.brand || '',
+      category: line.category || existing?.category || 'Grocery',
+      qnty: line.qnty || existing?.qnty || '1 unit',
+      mrp: Number(line.mrp || existing?.mrp || nextSell || 0),
+      emoji: line.emoji || existing?.emoji || '🛒',
+      image: line.image || existing?.image || '',
+      barcode: line.barcode || existing?.barcode || '',
+      barcodeLower: String(line.barcode || existing?.barcode || '').trim().toLowerCase(),
+      searchTags: Array.isArray(existing?.searchTags) ? existing.searchTags : [],
+      sellingPrice: nextSell,
+      purchasePrice: nextCost,
+      stockCount: nextStock,
+      minStockLevel: Number(existing?.minStockLevel ?? 5),
+      expiryDate: nextExp,
+      inStock: true,
+      isLocalBarcodeItem: Boolean(line.isLocalBarcodeItem || existing?.isLocalBarcodeItem),
+    });
+
+    inventoryUpdates.push({
+      productId: pid,
+      stockCount: nextStock,
+      inStock: true,
+      purchasePrice: nextCost,
+      sellingPrice: nextSell,
+      expiryDate: nextExp,
+    });
+  }
+
+  outboxStore.put({
+    clientMutationId: mutId,
+    shopId: sid,
+    type: 'PURCHASE_STOCK_IN',
+    status: 'pending',
+    retryCount: 0,
+    lastError: '',
+    createdAtMs: Date.now(),
+    payload: {
+      ...purchasePayload,
+      clientMutationId: mutId,
+    },
+  });
+
+  await txDone(tx);
+  return { clientMutationId: mutId, inventoryUpdates };
 }

@@ -16,6 +16,7 @@ import RequestsTab from './components/ShopDashboard/RequestsTab.jsx';
 import CombosTab from './components/ShopDashboard/CombosTab.jsx';
 import CounterPosTab from './components/ShopDashboard/CounterPosTab.jsx';
 import KhataTab from './components/ShopDashboard/KhataTab.jsx';
+import PurchaseStockTab from './components/ShopDashboard/PurchaseStockTab.jsx';
 import DeliveryTeamTab from './components/ShopDashboard/DeliveryTeamTab.jsx';
 import { cdnImage } from './utils/cloudinaryUrl.js';
 import { shopFetch, BASE_URL } from './utils/api.js';
@@ -55,6 +56,8 @@ const toSlimInventoryItem = (item) => ({
   sellingPrice: item?.sellingPrice,
   purchasePrice: item?.purchasePrice ?? 0,
   stockCount: item?.stockCount ?? 0,
+  minStockLevel: item?.minStockLevel ?? 5,
+  expiryDate: item?.expiryDate || null,
   inStock: item?.inStock,
   isFeatured: item?.isFeatured,
   featuredRank: item?.featuredRank,
@@ -172,6 +175,7 @@ export default function ShopDashboard({ user, onExit }) {
     ownerPinSet: false,
     ownerPosPinHash: '',
     posInvoiceConfig: null,
+    suppliers: [],
   });
 
   const handleManualPosSync = async ({ retryFailed = true } = {}) => {
@@ -422,6 +426,7 @@ export default function ShopDashboard({ user, onExit }) {
           ownerPinSet: meta.shopMeta?.ownerPinSet !== undefined ? Boolean(meta.shopMeta.ownerPinSet) : prev.ownerPinSet,
           ownerPosPinHash: meta.shopMeta?.ownerPosPinHash !== undefined ? meta.shopMeta.ownerPosPinHash : prev.ownerPosPinHash,
           posInvoiceConfig: meta.shopMeta?.posInvoiceConfig || prev.posInvoiceConfig,
+          suppliers: Array.isArray(meta.suppliers) ? meta.suppliers : prev.suppliers,
         }));
       }
     };
@@ -520,6 +525,34 @@ export default function ShopDashboard({ user, onExit }) {
           ...(detail.todayRegister ? { todayRegister: detail.todayRegister } : {}),
           ...(detail.todayKhataCollections ? { todayKhataCollections: detail.todayKhataCollections } : {}),
         }));
+      } else if (detail?.itemSynced && detail?.type === 'PURCHASE_STOCK_IN') {
+        if (Array.isArray(detail.inventoryUpdates) && detail.inventoryUpdates.length > 0) {
+          const patchMap = new Map(detail.inventoryUpdates.map(u => [String(u.productId), u]));
+          setShopData(prev => {
+            const nextInv = (prev?.inventory || []).map(item => {
+              const pid = String(item?.product?._id || item?.product || '');
+              const upd = patchMap.get(pid);
+              return upd
+                ? {
+                  ...item,
+                  stockCount: upd.stockCount,
+                  inStock: upd.inStock,
+                  ...(upd.purchasePrice > 0 ? { purchasePrice: upd.purchasePrice } : {}),
+                  ...(upd.sellingPrice > 0 ? { sellingPrice: upd.sellingPrice } : {}),
+                  ...(upd.expiryDate ? { expiryDate: upd.expiryDate } : {}),
+                }
+                : item;
+            });
+            cacheSlimInventory(prev?._id, nextInv);
+            return { ...prev, inventory: nextInv };
+          });
+        }
+        if (detail.supplier) {
+          setPosMetaState(prev => ({
+            ...prev,
+            suppliers: (prev.suppliers || []).map(s => String(s._id) === String(detail.supplier._id) ? detail.supplier : s),
+          }));
+        }
       }
 
       if (detail?.bootstrapped) {
@@ -530,6 +563,7 @@ export default function ShopDashboard({ user, onExit }) {
           ownerPinSet: detail.shopMeta?.ownerPinSet !== undefined ? Boolean(detail.shopMeta.ownerPinSet) : prev.ownerPinSet,
           ownerPosPinHash: detail.shopMeta?.ownerPosPinHash !== undefined ? detail.shopMeta.ownerPosPinHash : prev.ownerPosPinHash,
           posInvoiceConfig: detail.shopMeta?.posInvoiceConfig || prev.posInvoiceConfig,
+          suppliers: Array.isArray(detail.suppliers) ? detail.suppliers : prev.suppliers,
         }));
       }
 
@@ -711,12 +745,16 @@ export default function ShopDashboard({ user, onExit }) {
     }
   };
 
-  const handleInventoryUpdate = async (productId, sellingPrice, inStock = true, isFeatured = undefined, featuredRank = undefined, productDoc = null, stockCount = undefined, purchasePrice = undefined) => {
+  const handleInventoryUpdate = async (productId, sellingPrice, inStock = true, isFeatured = undefined, featuredRank = undefined, productDoc = null, stockCount = undefined, purchasePrice = undefined, expiryDate = undefined, minStockLevel = undefined) => {
     const isStockMode = shopData?.inventoryMode === 'stock_count';
     const hasStockVal = stockCount !== undefined && stockCount !== null && stockCount !== '' && Number.isFinite(Number(stockCount));
     const parsedStock = hasStockVal ? Math.max(0, Math.round(Number(stockCount) * 1000) / 1000) : undefined;
     const hasCostVal = purchasePrice !== undefined && purchasePrice !== null && purchasePrice !== '' && Number.isFinite(Number(purchasePrice));
     const parsedCost = hasCostVal ? Math.max(0, Math.round(Number(purchasePrice) * 100) / 100) : undefined;
+    const hasExpiryVal = expiryDate !== undefined;
+    const parsedExpiry = hasExpiryVal ? (expiryDate || null) : undefined;
+    const hasMinStockVal = minStockLevel !== undefined && minStockLevel !== null && minStockLevel !== '';
+    const parsedMinStock = hasMinStockVal ? Math.max(0, Math.round(Number(minStockLevel) || 0)) : undefined;
     const effectiveInStock = (isStockMode && hasStockVal) ? (parsedStock > 0 ? Boolean(inStock) : false) : Boolean(inStock);
 
     // ⚡ OPTIMISTIC UI: Update existing item OR insert newly added item instantly in memory!
@@ -733,6 +771,8 @@ export default function ShopDashboard({ user, onExit }) {
             inStock: effectiveInStock,
             ...(hasStockVal ? { stockCount: parsedStock } : {}),
             ...(hasCostVal ? { purchasePrice: parsedCost } : {}),
+            ...(hasExpiryVal ? { expiryDate: parsedExpiry } : {}),
+            ...(hasMinStockVal ? { minStockLevel: parsedMinStock } : {}),
             ...(isFeatured !== undefined ? { isFeatured: Boolean(isFeatured) } : {}),
             ...(featuredRank !== undefined ? { featuredRank: Number(featuredRank) } : {}),
           };
@@ -747,6 +787,8 @@ export default function ShopDashboard({ user, onExit }) {
             sellingPrice: Number(sellingPrice),
             purchasePrice: hasCostVal ? parsedCost : 0,
             stockCount: hasStockVal ? parsedStock : 0,
+            minStockLevel: hasMinStockVal ? parsedMinStock : 5,
+            expiryDate: hasExpiryVal ? parsedExpiry : null,
             inStock: effectiveInStock,
             isFeatured: Boolean(isFeatured),
             featuredRank: featuredRank !== undefined ? Number(featuredRank) : 999,
@@ -761,6 +803,8 @@ export default function ShopDashboard({ user, onExit }) {
       const payload = { productId, sellingPrice: Number(sellingPrice), inStock: effectiveInStock };
       if (hasStockVal) payload.stockCount = parsedStock;
       if (hasCostVal) payload.purchasePrice = parsedCost;
+      if (hasExpiryVal) payload.expiryDate = parsedExpiry;
+      if (hasMinStockVal) payload.minStockLevel = parsedMinStock;
       if (isFeatured !== undefined) payload.isFeatured = isFeatured;
       if (featuredRank !== undefined) payload.featuredRank = Number(featuredRank);
 
@@ -1176,6 +1220,7 @@ export default function ShopDashboard({ user, onExit }) {
         </button>
         <button onClick={() => setActiveTab("parchis")} style={tabStyle(activeTab === "parchis")}>🧾 Parchis {parchiRequests.length > 0 && <span style={badgeStyle}>{parchiRequests.length}</span>}</button>
         <button onClick={() => setActiveTab("inventory")} style={tabStyle(activeTab === "inventory")}>📊 Manage Inventory</button>
+        <button onClick={() => setActiveTab("purchases")} style={{ ...tabStyle(activeTab === "purchases"), backgroundColor: activeTab === "purchases" ? '#0d9488' : '#134e4a', color: '#fff', border: '1px solid #2dd4bf' }}>🚚 Purchase &amp; Suppliers</button>
         {shopData?.canUseCombos !== false && (
           <button onClick={() => setActiveTab("combos")} style={{ ...tabStyle(activeTab === "combos"), backgroundColor: activeTab === "combos" ? '#d97706' : '#78350f', color: '#fff', border: '1px solid #f59e0b' }}>🎁 Combos Offers ✨</button>
         )}
@@ -1375,6 +1420,66 @@ export default function ShopDashboard({ user, onExit }) {
             onInventoryRefresh={refreshShopData}
             onShopUpdated={updateShopDataSafe}
             fetchMasterCatalog={fetchMasterCatalog}
+          />
+        )}
+        {activeTab === "purchases" && (
+          <PurchaseStockTab
+            shopData={shopData}
+            masterCatalog={masterCatalog}
+            posSyncState={posSyncState}
+            initialSuppliers={posMetaState.suppliers || []}
+            onSuppliersUpdated={(nextSups) => setPosMetaState(prev => ({ ...prev, suppliers: nextSups }))}
+            onInventoryUpdatedFromPurchase={(inventoryUpdates = [], purchasedLines = []) => {
+              if (!Array.isArray(inventoryUpdates) || inventoryUpdates.length === 0) return;
+              const patchMap = new Map(inventoryUpdates.map(u => [String(u.productId), u]));
+              setShopData(prev => {
+                const inv = prev?.inventory || [];
+                const seen = new Set();
+                const updatedInv = inv.map(item => {
+                  const pid = String(item?.product?._id || item?.product || '');
+                  seen.add(pid);
+                  const upd = patchMap.get(pid);
+                  return upd
+                    ? {
+                      ...item,
+                      stockCount: upd.stockCount,
+                      inStock: upd.inStock,
+                      ...(upd.purchasePrice > 0 ? { purchasePrice: upd.purchasePrice } : {}),
+                      ...(upd.sellingPrice > 0 ? { sellingPrice: upd.sellingPrice } : {}),
+                      ...(upd.expiryDate ? { expiryDate: upd.expiryDate } : {}),
+                    }
+                    : item;
+                });
+                for (const upd of inventoryUpdates) {
+                  const pid = String(upd.productId || '');
+                  if (!pid || seen.has(pid)) continue;
+                  const mp = masterCatalog.find(m => String(m?._id) === pid);
+                  const line = purchasedLines.find(l => String(l.productId) === pid);
+                  updatedInv.unshift({
+                    product: mp || {
+                      _id: pid,
+                      name: line?.name || 'Item',
+                      brand: line?.brand || '',
+                      qnty: line?.qnty || '1 unit',
+                      barcode: line?.barcode || '',
+                      mrp: line?.mrp || upd.sellingPrice || 0,
+                      emoji: '🛒',
+                      image: '',
+                      isLocalBarcodeItem: Boolean(upd.isLocalBarcodeItem || line?.isLocalBarcodeItem),
+                    },
+                    sellingPrice: upd.sellingPrice || line?.sellingPrice || 0,
+                    purchasePrice: upd.purchasePrice || line?.purchasePrice || 0,
+                    stockCount: upd.stockCount || 0,
+                    minStockLevel: 5,
+                    expiryDate: upd.expiryDate || null,
+                    inStock: true,
+                    isLocalBarcodeItem: Boolean(upd.isLocalBarcodeItem || line?.isLocalBarcodeItem),
+                  });
+                }
+                cacheSlimInventory(prev?._id, updatedInv);
+                return { ...prev, inventory: updatedInv };
+              });
+            }}
           />
         )}
         {activeTab === "requests" && <RequestsTab shopData={shopData} />}

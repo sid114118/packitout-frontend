@@ -280,6 +280,42 @@ export async function flushPosOutbox(shopData, { retryFailed = false } = {}) {
             networkError = true;
             break;
           }
+        } else if (job.type === 'PURCHASE_STOCK_IN') {
+          const res = await fetchWithTimeout(
+            shopData,
+            `/shops/${shopId}/purchases`,
+            {
+              method: 'POST',
+              body: JSON.stringify(job.payload || {}),
+            },
+            14000
+          );
+
+          if (res.status === 401) {
+            authExpired = true;
+            break;
+          }
+
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data?.success) {
+            await markOutboxItemSynced(shopId, job.clientMutationId, null);
+            syncedCount += 1;
+            emitPosSyncEvent({
+              shopId,
+              itemSynced: true,
+              type: 'PURCHASE_STOCK_IN',
+              clientMutationId: job.clientMutationId,
+              invoice: data.invoice || null,
+              supplier: data.supplier || null,
+              inventoryUpdates: data.inventoryUpdates || [],
+            });
+          } else if (res.status >= 400 && res.status < 500) {
+            await markOutboxItemFailed(shopId, job.clientMutationId, data?.error || `Rejected (${res.status})`, true);
+          } else {
+            await markOutboxItemFailed(shopId, job.clientMutationId, data?.error || `Server error (${res.status})`, false);
+            networkError = true;
+            break;
+          }
         }
       } catch (err) {
         await markOutboxItemFailed(shopId, job.clientMutationId, err?.message || 'Network timeout', false);
@@ -353,6 +389,7 @@ export async function syncShopPosBootstrap(shopData) {
       shopMeta: payload.shopMeta || null,
       todayRegister: payload.todayRegister !== undefined ? payload.todayRegister : undefined,
       todayKhataCollections: payload.todayKhataCollections || null,
+      suppliers: Array.isArray(payload.suppliers) ? payload.suppliers : [],
     });
     return payload;
   } catch {

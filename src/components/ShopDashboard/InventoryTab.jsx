@@ -56,6 +56,8 @@ export default function InventoryTab({
   const [tempPurchasePrice, setTempPurchasePrice] = useState("");
   const [editingStockId, setEditingStockId] = useState(null);
   const [tempStockCount, setTempStockCount] = useState("");
+  const [editingExpiryId, setEditingExpiryId] = useState(null);
+  const [tempExpiryDate, setTempExpiryDate] = useState("");
   const [isSavingInventoryMode, setIsSavingInventoryMode] = useState(false);
   const [editingMrpId, setEditingMrpId] = useState(null);
   const [tempMrp, setTempMrp] = useState("");
@@ -527,7 +529,14 @@ export default function InventoryTab({
     } else if (inventoryFilter === 'outOfStock') {
       list = list.filter(i => !i.inStock);
     } else if (inventoryFilter === 'lowStock') {
-      list = list.filter(i => Number(i.stockCount || 0) > 0 && Number(i.stockCount || 0) <= 5);
+      list = list.filter(i => Number(i.stockCount || 0) > 0 && Number(i.stockCount || 0) <= Number(i.minStockLevel ?? 5));
+    } else if (inventoryFilter === 'expiringSoon') {
+      const cutoff = Date.now() + 30 * 24 * 60 * 60 * 1000;
+      list = list.filter(i => {
+        if (!i.expiryDate) return false;
+        const ms = new Date(i.expiryDate).getTime();
+        return !Number.isNaN(ms) && ms <= cutoff;
+      }).sort((a, b) => new Date(a.expiryDate).getTime() - new Date(b.expiryDate).getTime());
     }
 
     const rawQ = deferredInventorySearch.trim();
@@ -582,9 +591,17 @@ export default function InventoryTab({
   const featuredCount = useMemo(() => safeInventory.filter(i => i.isFeatured).length, [safeInventory]);
   const outOfStockCount = useMemo(() => safeInventory.filter(i => !i.inStock).length, [safeInventory]);
   const lowStockCount = useMemo(
-    () => safeInventory.filter(i => Number(i.stockCount || 0) > 0 && Number(i.stockCount || 0) <= 5).length,
+    () => safeInventory.filter(i => Number(i.stockCount || 0) > 0 && Number(i.stockCount || 0) <= Number(i.minStockLevel ?? 5)).length,
     [safeInventory]
   );
+  const expiringSoonCount = useMemo(() => {
+    const cutoff = Date.now() + 30 * 24 * 60 * 60 * 1000;
+    return safeInventory.filter(i => {
+      if (!i.expiryDate) return false;
+      const ms = new Date(i.expiryDate).getTime();
+      return !Number.isNaN(ms) && ms <= cutoff;
+    }).length;
+  }, [safeInventory]);
 
   // 🔫 BARCODE SCANNER (USB/BLUETOOTH GUN + PHONE CAMERA + FULL-DB LOOKUP + SCAN-TO-LINK + SEND-TO-ADMIN)
   const [scannerListening, setScannerListening] = useState(true);
@@ -2169,6 +2186,25 @@ export default function InventoryTab({
             ⚠️ Low Stock ({lowStockCount})
           </button>
         )}
+        {expiringSoonCount > 0 && (
+          <button
+            onClick={() => { setInventoryFilter('expiringSoon'); setSearchInventoryInput(''); }}
+            style={{
+              padding: '8px 14px',
+              borderRadius: '20px',
+              border: 'none',
+              fontSize: '0.85rem',
+              fontWeight: '700',
+              cursor: 'pointer',
+              backgroundColor: inventoryFilter === 'expiringSoon' ? '#b91c1c' : '#fef2f2',
+              color: inventoryFilter === 'expiringSoon' ? '#fff' : '#991b1b',
+              transition: '0.15s',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            ⏰ Expiring Soon ({expiringSoonCount})
+          </button>
+        )}
       </div>
 
       {inventoryFilter === 'featured' && (
@@ -2588,6 +2624,80 @@ export default function InventoryTab({
                           style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '0.76rem', cursor: 'pointer', fontWeight: '800', padding: 0, textDecoration: 'underline' }}
                         >
                           Edit Stock
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Inline Expiry Date Editor */}
+                    {editingExpiryId === item.product._id ? (
+                      <div style={{ display: 'flex', gap: '6px', alignItems: 'center', marginTop: '5px', flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: '0.74rem', fontWeight: 800, color: '#334155' }}>Exp:</span>
+                        <input
+                          type="date"
+                          value={tempExpiryDate}
+                          onChange={e => setTempExpiryDate(e.target.value)}
+                          style={{ padding: '4px 6px', borderRadius: '6px', border: '1.5px solid #dc2626', fontSize: '0.78rem', fontWeight: 700 }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleInventoryUpdate(item.product._id, item.sellingPrice, item.inStock, undefined, undefined, item.product, undefined, undefined, tempExpiryDate || '');
+                            setEditingExpiryId(null);
+                          }}
+                          style={{ padding: '4px 8px', backgroundColor: '#dc2626', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.72rem', cursor: 'pointer' }}
+                        >
+                          Save
+                        </button>
+                        {item.expiryDate && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              handleInventoryUpdate(item.product._id, item.sellingPrice, item.inStock, undefined, undefined, item.product, undefined, undefined, '');
+                              setEditingExpiryId(null);
+                            }}
+                            style={{ padding: '4px 7px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '6px', fontSize: '0.72rem', cursor: 'pointer' }}
+                          >
+                            Clear
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setEditingExpiryId(null)}
+                          style={{ padding: '4px 7px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '0.72rem' }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '5px', flexWrap: 'wrap' }}>
+                        {item.expiryDate && (() => {
+                          const expMs = new Date(item.expiryDate).getTime();
+                          const daysLeft = Math.ceil((expMs - Date.now()) / (24 * 60 * 60 * 1000));
+                          const isExpired = daysLeft <= 0;
+                          const isSoon = daysLeft > 0 && daysLeft <= 30;
+                          return (
+                            <span style={{
+                              fontSize: '0.72rem',
+                              fontWeight: 800,
+                              padding: '2px 7px',
+                              borderRadius: '999px',
+                              backgroundColor: isExpired ? '#fee2e2' : isSoon ? '#fffbeb' : '#f1f5f9',
+                              color: isExpired ? '#b91c1c' : isSoon ? '#b45309' : '#475569',
+                              border: `1px solid ${isExpired ? '#fca5a5' : isSoon ? '#fde68a' : '#cbd5e1'}`,
+                            }}>
+                              ⏰ {isExpired ? 'EXPIRED' : isSoon ? `Exp in ${daysLeft}d` : `Exp: ${new Date(item.expiryDate).toLocaleDateString('en-IN')}`}
+                            </span>
+                          );
+                        })()}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingExpiryId(item.product._id);
+                            setTempExpiryDate(item.expiryDate ? new Date(item.expiryDate).toISOString().slice(0, 10) : '');
+                          }}
+                          style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '0.72rem', cursor: 'pointer', fontWeight: '700', padding: 0, textDecoration: 'underline' }}
+                        >
+                          {item.expiryDate ? 'Edit Expiry' : '+ Expiry Date'}
                         </button>
                       </div>
                     )}
