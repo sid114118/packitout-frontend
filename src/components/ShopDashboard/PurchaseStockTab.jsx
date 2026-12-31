@@ -99,13 +99,13 @@ export default function PurchaseStockTab({
 
   // Combined inventory pool
   const validInventory = useMemo(() => {
-    const live = (shopData?.inventory || []).filter(i => i && i.product);
+    const live = (shopData?.inventory || []).filter(i => i && i.product && typeof i.product === 'object' && i.product._id);
     return live.length > 0 ? live : localInvFallback;
   }, [shopData?.inventory, localInvFallback]);
 
   const searchMatches = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return validInventory.slice(0, 12);
+    if (!q) return validInventory.slice(0, 12).map(inv => ({ source: 'shop', inv }));
     const tokens = q.split(/\s+/).filter(Boolean);
     const seen = new Set();
     const results = [];
@@ -536,11 +536,14 @@ export default function PurchaseStockTab({
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))', gap: '8px', maxHeight: '420px', overflowY: 'auto' }}>
-              {searchMatches.map(({ inv, source }) => {
-                const p = inv.product;
+              {searchMatches.map((entry, idx) => {
+                const inv = entry?.inv;
+                const source = entry?.source || 'shop';
+                const p = inv?.product;
+                if (!p) return null;
                 return (
                   <button
-                    key={`${source}_${p._id}`}
+                    key={`${source}_${p._id || idx}`}
                     type="button"
                     onClick={() => addItemToPurchase(inv, 1)}
                     style={{
