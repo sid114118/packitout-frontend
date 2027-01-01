@@ -260,3 +260,76 @@ export function exportCaReportsWorkbook({
   XLSX.writeFile(wb, fileName);
   return fileName;
 }
+
+export function exportArchiveBundle({
+  shopName = 'Store',
+  cutoffDateKey = '',
+  orders = [],
+  purchases = [],
+  registers = [],
+}) {
+  const safeName = (shopName || 'Store').replace(/[^a-zA-Z0-9]/g, '_');
+  const stamp = cutoffDateKey || new Date().toISOString().slice(0, 10);
+
+  // 1. Readable Excel Workbook
+  const wb = XLSX.utils.book_new();
+  const orderRows = (orders || []).map(o => ({
+    Date: o.createdAt ? new Date(o.createdAt).toLocaleString('en-IN') : '',
+    'Invoice / ID': o.invoiceNumber || String(o._id || '').slice(-5).toUpperCase(),
+    Channel: o.orderSource || 'ONLINE',
+    Customer: o.customerName || '',
+    Phone: o.customerPhone || '',
+    Payment: o.paymentMethod || '',
+    Status: o.status || '',
+    'Total (₹)': Number(o.totalAmount) || 0,
+    'Returned (₹)': Number(o.posReturn?.returnedAmount) || 0,
+    Items: Array.isArray(o.items) ? o.items.map(i => `${i.qty}x ${i.name} (₹${i.price})`).join('; ') : '',
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(orderRows.length ? orderRows : [{ Note: 'No archived orders' }]), 'Archived Bills');
+
+  const purchaseRows = (purchases || []).map(p => ({
+    Date: p.invoiceDate ? new Date(p.invoiceDate).toLocaleDateString('en-IN') : '',
+    'Bill No': p.invoiceNumber || '',
+    Supplier: p.supplierName || '',
+    Mode: p.paymentMode || '',
+    'Total (₹)': Number(p.totalAmount) || 0,
+    'Paid (₹)': Number(p.paidAmount) || 0,
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(purchaseRows.length ? purchaseRows : [{ Note: 'No archived purchases' }]), 'Archived Purchases');
+
+  const regRows = (registers || []).map(r => ({
+    Date: r.dateKey || '',
+    Status: r.status || '',
+    'Opening Cash (₹)': Number(r.openingCash) || 0,
+    'Expected Cash (₹)': Number(r.expectedCash) || 0,
+    'Counted Cash (₹)': r.actualClosingCash ?? '',
+    'Variance (₹)': Number(r.cashVariance) || 0,
+    'Expenses (₹)': Array.isArray(r.expenses) ? r.expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0) : 0,
+  }));
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(regRows.length ? regRows : [{ Note: 'No archived registers' }]), 'Archived Registers');
+
+  const xlsxName = `${safeName}_Archive_Before_${stamp}.xlsx`;
+  XLSX.writeFile(wb, xlsxName);
+
+  // 2. Lossless Raw JSON Backup
+  const jsonPayload = JSON.stringify({
+    exportedAt: new Date().toISOString(),
+    shopName,
+    cutoffDateKey,
+    counts: { orders: orders.length, purchases: purchases.length, registers: registers.length },
+    orders,
+    purchases,
+    registers,
+  });
+  const blob = new Blob([jsonPayload], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${safeName}_Archive_Before_${stamp}.json`;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+
+  return { xlsxName, jsonName: `${safeName}_Archive_Before_${stamp}.json` };
+}

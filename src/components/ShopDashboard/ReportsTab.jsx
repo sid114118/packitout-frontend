@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { shopFetch } from '../../utils/api.js';
-import { useToast } from '../../ui/DialogProvider.jsx';
-import { exportCaReportsWorkbook } from '../../utils/gstCalculator.js';
+import { useToast, useConfirm } from '../../ui/DialogProvider.jsx';
+import { exportCaReportsWorkbook, exportArchiveBundle } from '../../utils/gstCalculator.js';
 import { hashPosPinLocal, getIstDateKeyClient } from '../../utils/posPin.js';
 
 export default function ReportsTab({
@@ -10,17 +10,26 @@ export default function ReportsTab({
   onOpenShopProfile = null,
 }) {
   const toast = useToast();
+  const confirmDialog = useConfirm();
   const todayKey = useMemo(() => getIstDateKeyClient(), []);
   const monthStartKey = `${todayKey.slice(0, 7)}-01`;
 
   const [fromDate, setFromDate] = useState(monthStartKey);
   const [toDate, setToDate] = useState(todayKey);
   const [sourceFilter, setSourceFilter] = useState('BOTH'); // 'BOTH' | 'POS' | 'ONLINE'
-  const [subTab, setSubTab] = useState('sales'); // 'sales' | 'hsn' | 'items' | 'dead' | 'purchases'
+  const [subTab, setSubTab] = useState('sales'); // 'sales' | 'hsn' | 'items' | 'dead' | 'purchases' | 'archive'
   const [reportData, setReportData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [ownerPinUnlock, setOwnerPinUnlock] = useState('');
   const [unlockedForSession, setUnlockedForSession] = useState(false);
+
+  // Phase 4C: Archive-to-PC & Prune state
+  const [archiveMonthsAge, setArchiveMonthsAge] = useState(6);
+  const [archivePreview, setArchivePreview] = useState(null);
+  const [loadingArchivePreview, setLoadingArchivePreview] = useState(false);
+  const [archiveDownloadedForMonths, setArchiveDownloadedForMonths] = useState(null);
+  const [isExportingArchive, setIsExportingArchive] = useState(false);
+  const [isPruningArchive, setIsPruningArchive] = useState(false);
 
   // Respect Cashier restrictions from Batch 3B
   const activeCashier = useMemo(() => {
@@ -62,6 +71,83 @@ export default function ReportsTab({
     fetchReport(fromDate, toDate, sourceFilter);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shopData?._id, sourceFilter, needsOwnerUnlock]);
+
+  const fetchArchivePreview = async (months = archiveMonthsAge) => {
+    if (!shopData?._id || needsOwnerUnlock) return;
+    setLoadingArchivePreview(true);
+    try {
+      const res = await shopFetch(shopData, `/shops/${shopData._id}/archive/preview?olderThanMonths=${months}`);
+      const d = await res.json().catch(() => null);
+      if (res.ok && d) setArchivePreview(d);
+    } catch { /* ignore */ }
+    setLoadingArchivePreview(false);
+  };
+
+  useEffect(() => {
+    if (subTab === 'archive') {
+      fetchArchivePreview(archiveMonthsAge);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subTab, archiveMonthsAge, shopData?._id, needsOwnerUnlock]);
+
+  const handleDownloadPcArchive = async () => {
+    if (!shopData?._id || isExportingArchive) return;
+    setIsExportingArchive(true);
+    try {
+      const res = await shopFetch(shopData, `/shops/${shopData._id}/archive/export?olderThanMonths=${archiveMonthsAge}`);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Failed to prepare archive export', 'error');
+      } else {
+        exportArchiveBundle({
+          shopName: shopData.name || 'Store',
+          cutoffDateKey: data.cutoffDateKey,
+          orders: data.orders || [],
+          purchases: data.purchases || [],
+          registers: data.registers || [],
+        });
+        setArchiveDownloadedForMonths(archiveMonthsAge);
+        toast(`📥 Downloaded Excel + JSON archive (${(data.orders || []).length} bills)!`);
+      }
+    } catch {
+      toast('Network error exporting archive', 'error');
+    }
+    setIsExportingArchive(false);
+  };
+
+  const handlePruneArchivedData = async () => {
+    if (!shopData?._id || isPruningArchive) return;
+    if (archiveDownloadedForMonths !== archiveMonthsAge) {
+      return toast('Download your PC Archive backup (Step 1) first!', 'error');
+    }
+    const ok = await confirmDialog({
+      title: 'Save Monthly Totals & Free Cloud DB?',
+      message: `This will permanently save monthly summaries in your dashboard and remove ${archivePreview?.totalRecords || 0} old settled records (before ${archivePreview?.cutoffDateKey}) from MongoDB. Unpaid Khata & active orders are NEVER removed. Continue?`,
+      confirmText: 'Free DB Space',
+      danger: true,
+    });
+    if (!ok) return;
+
+    setIsPruningArchive(true);
+    try {
+      const res = await shopFetch(shopData, `/shops/${shopData._id}/archive/prune`, {
+        method: 'POST',
+        body: JSON.stringify({ olderThanMonths: archiveMonthsAge, confirmExported: true }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        toast(data.error || 'Failed to archive & prune', 'error');
+      } else {
+        toast(`🧹 Freed ${data.deletedOrders} bills, ${data.deletedPurchases} purchases, ${data.deletedRegisters} registers (Monthly summaries saved!)`);
+        setArchiveDownloadedForMonths(null);
+        fetchArchivePreview(archiveMonthsAge);
+        fetchReport(fromDate, toDate, sourceFilter);
+      }
+    } catch {
+      toast('Network error while freeing DB space', 'error');
+    }
+    setIsPruningArchive(false);
+  };
 
   const applyDatePreset = (preset) => {
     const now = new Date();
@@ -322,8 +408,9 @@ export default function ReportsTab({
           { id: 'sales', label: `🧾 Sales Register (${reportData?.salesRows?.length || 0})` },
           { id: 'hsn', label: `📋 GSTR-1 HSN (${reportData?.hsnSummary?.length || 0})` },
           { id: 'items', label: `🏆 Top Items & Profit (${reportData?.topItems?.length || 0})` },
-          { id: 'dead', label: `🕸️ Dead Stock (${reportData?.deadStock?.length || 0})` },
+          { id: 'dead', label: `🕸️ Dead Stock 45d (${reportData?.deadStock?.length || 0})` },
           { id: 'purchases', label: `🚚 Purchases & Expenses` },
+          { id: 'archive', label: `💾 Archive & Free Space` },
         ].map(t => (
           <button
             key={t.id}
@@ -467,32 +554,155 @@ export default function ReportsTab({
             </tbody>
           </table>
         ) : subTab === 'dead' ? (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', minWidth: '540px' }}>
-            <thead>
-              <tr style={{ background: '#fef2f2', textAlign: 'left', color: '#991b1b' }}>
-                <th style={thStyle}>Unsold Item</th>
-                <th style={thStyle}>Category</th>
-                <th style={thStyle}>Stock Qty</th>
-                <th style={thStyle}>Cost ₹</th>
-                <th style={thStyle}>Sell ₹</th>
-                <th style={thStyle}>Locked Cash Value</th>
-              </tr>
-            </thead>
-            <tbody>
-              {(reportData?.deadStock || []).length === 0 ? (
-                <tr><td colSpan={6} style={{ padding: '20px', textAlign: 'center', color: '#16a34a', fontWeight: 800 }}>🎉 Every stocked item had sales in this date range!</td></tr>
-              ) : (reportData.deadStock || []).map((d, i) => (
-                <tr key={d.productId || i} style={{ borderTop: '1px solid #f1f5f9' }}>
-                  <td style={{ ...tdStyle, fontWeight: 800 }}>{d.name} {d.qnty ? `(${d.qnty})` : ''}</td>
-                  <td style={tdStyle}>{d.category || '—'}</td>
-                  <td style={tdStyle}>{d.stockCount}</td>
-                  <td style={tdStyle}>₹{d.purchasePrice || '—'}</td>
-                  <td style={tdStyle}>₹{d.sellingPrice}</td>
-                  <td style={{ ...tdStyle, fontWeight: 900, color: '#dc2626' }}>₹{d.lockedValue}</td>
+          <div>
+            <div style={{ fontSize: '0.76rem', color: '#64748b', marginBottom: '8px', fontWeight: 700 }}>
+              Showing stocked items with <strong>0 sales since {reportData?.range?.deadStockSince || 'last 45 days'}</strong>.
+            </div>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8rem', minWidth: '540px' }}>
+              <thead>
+                <tr style={{ background: '#fef2f2', textAlign: 'left', color: '#991b1b' }}>
+                  <th style={thStyle}>Unsold Item (45+ Days)</th>
+                  <th style={thStyle}>Category</th>
+                  <th style={thStyle}>Stock Qty</th>
+                  <th style={thStyle}>Cost ₹</th>
+                  <th style={thStyle}>Sell ₹</th>
+                  <th style={thStyle}>Locked Cash Value</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {(reportData?.deadStock || []).length === 0 ? (
+                  <tr><td colSpan={6} style={{ padding: '20px', textAlign: 'center', color: '#16a34a', fontWeight: 800 }}>🎉 Every stocked item had sales in the last 45+ days!</td></tr>
+                ) : (reportData.deadStock || []).map((d, i) => (
+                  <tr key={d.productId || i} style={{ borderTop: '1px solid #f1f5f9' }}>
+                    <td style={{ ...tdStyle, fontWeight: 800 }}>{d.name} {d.qnty ? `(${d.qnty})` : ''}</td>
+                    <td style={tdStyle}>{d.category || '—'}</td>
+                    <td style={tdStyle}>{d.isManualQty ? 'Manual (1 est.)' : d.stockCount}</td>
+                    <td style={tdStyle}>{d.purchasePrice ? `₹${d.purchasePrice}` : '—'}</td>
+                    <td style={tdStyle}>₹{d.sellingPrice}</td>
+                    <td style={{ ...tdStyle, fontWeight: 900, color: '#dc2626' }}>
+                      ₹{d.lockedValue} {d.isSellEstimate && <span style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 700 }}>(Sell Est.)</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : subTab === 'archive' ? (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div style={{ background: '#f8fafc', border: '1.5px solid #cbd5e1', borderRadius: '14px', padding: '16px' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '10px' }}>
+                <div>
+                  <h4 style={{ margin: 0, fontSize: '1rem', fontWeight: 900, color: '#0f172a' }}>💾 Export Old Records to PC &amp; Free Cloud Database</h4>
+                  <div style={{ fontSize: '0.76rem', color: '#475569', marginTop: '3px' }}>
+                    Downloads a permanent <strong>Excel + JSON</strong> backup onto your PC/Drive, saves monthly revenue/profit/GST summaries in cloud, and safely removes old settled bills. Unpaid Khata &amp; live orders are <strong>never touched</strong>.
+                  </div>
+                </div>
+                <select
+                  value={archiveMonthsAge}
+                  onChange={(e) => {
+                    setArchiveMonthsAge(Number(e.target.value));
+                    setArchiveDownloadedForMonths(null);
+                  }}
+                  style={{ padding: '8px 10px', borderRadius: '9px', border: '1.5px solid #0f172a', fontWeight: 800, fontSize: '0.82rem', background: '#fff' }}
+                >
+                  <option value={3}>Older than 3 Months</option>
+                  <option value={6}>Older than 6 Months</option>
+                  <option value={12}>Older than 12 Months</option>
+                  <option value={24}>Older than 24 Months</option>
+                </select>
+              </div>
+
+              {loadingArchivePreview ? (
+                <div style={{ fontSize: '0.82rem', color: '#64748b', padding: '10px 0' }}>Checking eligible records…</div>
+              ) : archivePreview && (
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginBottom: '12px' }}>
+                  <div style={{ background: '#fff', padding: '10px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 800 }}>SETTLED BILLS (&lt; {archivePreview.cutoffDateKey})</div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a' }}>{archivePreview.ordersCount}</div>
+                  </div>
+                  <div style={{ background: '#fff', padding: '10px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 800 }}>PAID PURCHASE BILLS</div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a' }}>{archivePreview.purchasesCount}</div>
+                  </div>
+                  <div style={{ background: '#fff', padding: '10px', borderRadius: '10px', border: '1px solid #e2e8f0' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#64748b', fontWeight: 800 }}>CLOSED DAY REGISTERS</div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#0f172a' }}>{archivePreview.registersCount}</div>
+                  </div>
+                  <div style={{ background: '#ecfdf5', padding: '10px', borderRadius: '10px', border: '1px solid #a7f3d0' }}>
+                    <div style={{ fontSize: '0.68rem', color: '#065f46', fontWeight: 800 }}>EST. CLOUD SPACE SAVED</div>
+                    <div style={{ fontSize: '1.15rem', fontWeight: 900, color: '#047857' }}>~{archivePreview.estimatedSavedKb} KB</div>
+                  </div>
+                </div>
+              )}
+
+              <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  disabled={isExportingArchive || !archivePreview || archivePreview.totalRecords === 0}
+                  onClick={handleDownloadPcArchive}
+                  style={{
+                    padding: '10px 16px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: !archivePreview || archivePreview.totalRecords === 0 ? '#94a3b8' : '#0284c7',
+                    color: '#fff',
+                    fontWeight: 900,
+                    fontSize: '0.84rem',
+                    cursor: !archivePreview || archivePreview.totalRecords === 0 ? 'not-allowed' : 'pointer',
+                  }}
+                >
+                  {isExportingArchive ? 'Exporting…' : '📥 1. Download Backup to PC (Excel + JSON)'}
+                </button>
+                <button
+                  type="button"
+                  disabled={isPruningArchive || archiveDownloadedForMonths !== archiveMonthsAge || !archivePreview || archivePreview.totalRecords === 0}
+                  onClick={handlePruneArchivedData}
+                  style={{
+                    padding: '10px 16px',
+                    borderRadius: '10px',
+                    border: 'none',
+                    background: archiveDownloadedForMonths === archiveMonthsAge ? '#dc2626' : '#cbd5e1',
+                    color: archiveDownloadedForMonths === archiveMonthsAge ? '#fff' : '#475569',
+                    fontWeight: 900,
+                    fontSize: '0.84rem',
+                    cursor: archiveDownloadedForMonths === archiveMonthsAge ? 'pointer' : 'not-allowed',
+                  }}
+                >
+                  {isPruningArchive ? 'Archiving…' : '🧹 2. Save Monthly Rollup & Free Cloud DB'}
+                </button>
+              </div>
+            </div>
+
+            {Array.isArray(archivePreview?.archivedMonths) && archivePreview.archivedMonths.length > 0 && (
+              <div>
+                <h4 style={{ margin: '0 0 8px', fontSize: '0.9rem', fontWeight: 900 }}>📅 Preserved Monthly Summaries (Archived Months)</h4>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.78rem', minWidth: '520px' }}>
+                  <thead>
+                    <tr style={{ background: '#f8fafc', textAlign: 'left' }}>
+                      <th style={thStyle}>Month</th>
+                      <th style={thStyle}>Bills</th>
+                      <th style={thStyle}>Total Sales</th>
+                      <th style={thStyle}>POS / Online</th>
+                      <th style={thStyle}>GST</th>
+                      <th style={thStyle}>Est. Profit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {archivePreview.archivedMonths.map(am => (
+                      <tr key={am.monthKey} style={{ borderTop: '1px solid #f1f5f9' }}>
+                        <td style={{ ...tdStyle, fontWeight: 900 }}>{am.monthKey}</td>
+                        <td style={tdStyle}>{am.billCount}</td>
+                        <td style={{ ...tdStyle, fontWeight: 900 }}>₹{am.totalSales}</td>
+                        <td style={tdStyle}>₹{am.posSales} / ₹{am.onlineSales}</td>
+                        <td style={tdStyle}>₹{am.gstTotal}</td>
+                        <td style={{ ...tdStyle, fontWeight: 800, color: '#16a34a' }}>₹{am.estimatedProfit}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '14px' }}>
             <div>

@@ -18,6 +18,7 @@ import AnalyticsTab from './components/AdminDashboard/AnalyticsTab';
 import AdminRequestsTab from './components/AdminDashboard/AdminRequestsTab.jsx';
 import CampaignsTab from './components/AdminDashboard/CampaignsTab.jsx';
 import CoinsTab from './components/AdminDashboard/CoinsTab.jsx';
+import StorageHealthTab from './components/AdminDashboard/StorageHealthTab.jsx';
 import ZeepzyWordmark from './ui/ZeepzyWordmark.jsx';
 
 export default function AdminDashboard({ onExit }) {
@@ -301,6 +302,7 @@ export default function AdminDashboard({ onExit }) {
         <button onClick={() => setActiveTab("missed")} style={tabButtonStyle(activeTab === "missed")}>🔎 Missed Searches</button>
         <button onClick={() => setActiveTab("ranking")} style={tabButtonStyle(activeTab === "ranking")}>🎯 Ranking</button>
         <button onClick={() => setActiveTab("coins")} style={tabButtonStyle(activeTab === "coins")}>🪙 Coins</button>
+        <button onClick={() => setActiveTab("storage")} style={{ ...tabButtonStyle(activeTab === "storage"), backgroundColor: activeTab === "storage" ? '#0d9488' : '#134e4a', color: '#fff', border: '1px solid #2dd4bf' }}>💾 DB Storage</button>
         <button onClick={() => setActiveTab("analytics")} style={tabButtonStyle(activeTab === "analytics")}>📈 Analytics</button>
       </div>
 
@@ -346,6 +348,7 @@ export default function AdminDashboard({ onExit }) {
             {activeTab === "ranking" && <BrandRankingTab />}
 
             {activeTab === "coins" && <CoinsTab onShopsChanged={fetchData} />}
+            {activeTab === "storage" && <StorageHealthTab />}
             
             {activeTab === "analytics" && <AnalyticsTab />}
           </>
