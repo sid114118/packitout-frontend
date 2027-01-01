@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { shopFetch } from '../../utils/api.js';
+import { cdnImage, handleImageError } from '../../utils/cloudinaryUrl.js';
 import { useToast } from '../../ui/DialogProvider.jsx';
 import CameraBarcodeModal from './CameraBarcodeModal.jsx';
 import {
@@ -160,6 +161,8 @@ export default function PurchaseStockTab({
           name: p.name || 'Item',
           brand: p.brand || '',
           qnty: p.qnty || '1 unit',
+          image: p.image || '',
+          emoji: p.emoji || '🛒',
           barcode: p.barcode || '',
           mrp: Number(p.mrp || existingSell || 0),
           qty: extraQty,
@@ -501,9 +504,9 @@ export default function PurchaseStockTab({
 
       {/* 1️⃣ SUB-TAB: SCAN TO RESTOCK / PURCHASE ENTRY */}
       {subTab === 'stock_in' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px', alignItems: 'start' }}>
+        <div className="purchase-workspace-grid">
           {/* LEFT: SEARCH + SCANNER PICKER */}
-          <div style={{ background: '#fff', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0', boxShadow: '0 4px 16px rgba(15,23,42,0.05)' }}>
+          <div style={{ background: '#fff', borderRadius: '16px', padding: '14px', border: '1px solid #e2e8f0', boxShadow: '0 4px 16px rgba(15,23,42,0.05)', minWidth: 0, boxSizing: 'border-box' }}>
             <div style={{ display: 'flex', gap: '8px', marginBottom: '12px', flexWrap: 'wrap' }}>
               <input
                 ref={searchInputRef}
@@ -524,18 +527,18 @@ export default function PurchaseStockTab({
                     }
                   }
                 }}
-                style={{ flex: 1, minWidth: '180px', padding: '10px 12px', borderRadius: '10px', border: '2px solid #cbd5e1', fontSize: '0.88rem', fontWeight: 700 }}
+                style={{ flex: 1, minWidth: 0, padding: '10px 12px', borderRadius: '10px', border: '2px solid #cbd5e1', fontSize: '0.88rem', fontWeight: 700, boxSizing: 'border-box' }}
               />
               <button
                 type="button"
                 onClick={() => setIsCameraOpen(true)}
-                style={{ padding: '10px 14px', borderRadius: '10px', border: 'none', background: '#0f172a', color: '#fff', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer' }}
+                style={{ padding: '10px 14px', borderRadius: '10px', border: 'none', background: '#0f172a', color: '#fff', fontWeight: 800, fontSize: '0.82rem', cursor: 'pointer', flexShrink: 0 }}
               >
                 📷 Scan
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(145px, 1fr))', gap: '8px', maxHeight: '420px', overflowY: 'auto' }}>
+            <div className="purchase-product-grid">
               {searchMatches.map((entry, idx) => {
                 const inv = entry?.inv;
                 const source = entry?.source || 'shop';
@@ -548,23 +551,39 @@ export default function PurchaseStockTab({
                     onClick={() => addItemToPurchase(inv, 1)}
                     style={{
                       textAlign: 'left',
-                      padding: '10px',
+                      padding: '9px',
                       borderRadius: '12px',
                       border: '1px solid #e2e8f0',
                       background: source === 'catalog' ? '#f8fafc' : '#fff',
                       cursor: 'pointer',
                       display: 'flex',
                       flexDirection: 'column',
-                      gap: '4px',
+                      gap: '5px',
+                      minWidth: 0,
+                      boxSizing: 'border-box',
                     }}
                   >
-                    <div style={{ fontWeight: 800, fontSize: '0.8rem', color: '#0f172a', lineHeight: 1.25 }}>
-                      {p.emoji || '🛒'} {p.name}
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                      {p.image ? (
+                        <img
+                          src={cdnImage(p.image, 80)}
+                          onError={handleImageError}
+                          alt={p.name}
+                          style={{ width: '36px', height: '36px', borderRadius: '8px', objectFit: 'cover', flexShrink: 0, background: '#f8fafc', border: '1px solid #f1f5f9' }}
+                        />
+                      ) : (
+                        <div style={{ width: '36px', height: '36px', borderRadius: '8px', background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.15rem', flexShrink: 0 }}>
+                          {p.emoji || '🛒'}
+                        </div>
+                      )}
+                      <div style={{ fontWeight: 800, fontSize: '0.78rem', color: '#0f172a', lineHeight: 1.25, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden', minWidth: 0 }}>
+                        {p.name}
+                      </div>
                     </div>
-                    <div style={{ fontSize: '0.7rem', color: '#64748b' }}>
+                    <div style={{ fontSize: '0.69rem', color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {p.qnty || '1 unit'} • Sell ₹{inv.sellingPrice || p.mrp || 0}
                     </div>
-                    <div style={{ fontSize: '0.7rem', fontWeight: 800, color: Number(inv.stockCount) <= 5 ? '#dc2626' : '#059669' }}>
+                    <div style={{ fontSize: '0.69rem', fontWeight: 800, color: Number(inv.stockCount) <= 5 ? '#dc2626' : '#059669', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                       {source === 'catalog' ? '+ Add to Store' : `Stock: ${Number(inv.stockCount) || 0}`}
                       {Number(inv.purchasePrice) > 0 ? ` • Cost ₹${inv.purchasePrice}` : ''}
                     </div>
@@ -575,47 +594,56 @@ export default function PurchaseStockTab({
           </div>
 
           {/* RIGHT: PURCHASE INVOICE CART & SETTLEMENT */}
-          <div style={{ background: '#fff', borderRadius: '16px', padding: '16px', border: '1px solid #e2e8f0', boxShadow: '0 4px 16px rgba(15,23,42,0.05)' }}>
+          <div style={{ background: '#fff', borderRadius: '16px', padding: '14px', border: '1px solid #e2e8f0', boxShadow: '0 4px 16px rgba(15,23,42,0.05)', minWidth: 0, boxSizing: 'border-box', overflow: 'hidden' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px', gap: '8px', flexWrap: 'wrap' }}>
-              <h3 style={{ margin: 0, fontSize: '1rem', fontWeight: 900, color: '#0f172a' }}>
+              <h3 style={{ margin: 0, fontSize: '0.98rem', fontWeight: 900, color: '#0f172a' }}>
                 🧾 Distributor Purchase Entry ({purchaseItems.length} items)
               </h3>
               <button
                 type="button"
                 onClick={() => setShowAddSupplier(true)}
-                style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #059669', background: '#ecfdf5', color: '#065f46', fontWeight: 800, fontSize: '0.74rem', cursor: 'pointer' }}
+                style={{ padding: '6px 10px', borderRadius: '8px', border: '1px solid #059669', background: '#ecfdf5', color: '#065f46', fontWeight: 800, fontSize: '0.74rem', cursor: 'pointer', flexShrink: 0 }}
               >
                 + New Supplier
               </button>
             </div>
 
-            {/* Supplier + Bill No + Date */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1.4fr 1fr 0.9fr', gap: '8px', marginBottom: '12px' }}>
-              <select
-                value={selectedSupplierId}
-                onChange={(e) => setSelectedSupplierId(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: '9px', border: '1.5px solid #cbd5e1', fontSize: '0.82rem', fontWeight: 700 }}
-              >
-                <option value="">Cash / Direct Wholesaler</option>
-                {suppliers.map(s => (
-                  <option key={s._id} value={s._id}>
-                    {s.name} {s.currentBalance > 0 ? `(Due ₹${s.currentBalance})` : ''}
-                  </option>
-                ))}
-              </select>
-              <input
-                type="text"
-                placeholder="Bill / Inv No."
-                value={invoiceNumber}
-                onChange={(e) => setInvoiceNumber(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '0.82rem' }}
-              />
-              <input
-                type="date"
-                value={invoiceDate}
-                onChange={(e) => setInvoiceDate(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '0.8rem' }}
-              />
+            {/* Supplier + Bill No + Date (Responsive, never overflows PC or phone) */}
+            <div className="purchase-meta-grid">
+              <div className="purchase-meta-supplier" style={{ minWidth: 0 }}>
+                <label style={{ display: 'block', fontSize: '0.67rem', fontWeight: 800, color: '#64748b', marginBottom: '3px' }}>Supplier / Distributor</label>
+                <select
+                  value={selectedSupplierId}
+                  onChange={(e) => setSelectedSupplierId(e.target.value)}
+                  style={{ width: '100%', minWidth: 0, padding: '8px 9px', borderRadius: '9px', border: '1.5px solid #cbd5e1', fontSize: '0.8rem', fontWeight: 700, boxSizing: 'border-box', background: '#fff' }}
+                >
+                  <option value="">Cash / Direct Wholesaler</option>
+                  {suppliers.map(s => (
+                    <option key={s._id} value={s._id}>
+                      {s.name} {s.currentBalance > 0 ? `(Due ₹${s.currentBalance})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <label style={{ display: 'block', fontSize: '0.67rem', fontWeight: 800, color: '#64748b', marginBottom: '3px' }}>Bill / Inv No.</label>
+                <input
+                  type="text"
+                  placeholder="Bill / Inv No."
+                  value={invoiceNumber}
+                  onChange={(e) => setInvoiceNumber(e.target.value)}
+                  style={{ width: '100%', minWidth: 0, padding: '8px 9px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '0.8rem', boxSizing: 'border-box' }}
+                />
+              </div>
+              <div style={{ minWidth: 0 }}>
+                <label style={{ display: 'block', fontSize: '0.67rem', fontWeight: 800, color: '#64748b', marginBottom: '3px' }}>Bill Date</label>
+                <input
+                  type="date"
+                  value={invoiceDate}
+                  onChange={(e) => setInvoiceDate(e.target.value)}
+                  style={{ width: '100%', minWidth: 0, padding: '7px 8px', borderRadius: '9px', border: '1px solid #cbd5e1', fontSize: '0.78rem', boxSizing: 'border-box' }}
+                />
+              </div>
             </div>
 
             {/* Purchase Rows */}
@@ -624,7 +652,7 @@ export default function PurchaseStockTab({
                 Scan a barcode or tap products on the left to build a Purchase Stock-In bill.
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '340px', overflowY: 'auto', marginBottom: '12px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxHeight: '380px', overflowY: 'auto', marginBottom: '12px' }}>
                 {purchaseItems.map((it, idx) => {
                   const qtyNum = Number(it.qty) || 0;
                   const costNum = Number(it.purchasePrice) || 0;
@@ -632,15 +660,23 @@ export default function PurchaseStockTab({
                   const lineTotal = Math.round(qtyNum * costNum * 100) / 100;
                   const margin = sellNum > 0 && costNum > 0 ? Math.round((sellNum - costNum) * 100) / 100 : null;
                   return (
-                    <div key={it.productId} style={{ padding: '10px', borderRadius: '12px', background: '#f8fafc', border: '1px solid #e2e8f0' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
-                        <div>
-                          <span style={{ fontWeight: 900, fontSize: '0.84rem', color: '#0f172a' }}>{it.name}</span>
-                          <span style={{ fontSize: '0.72rem', color: '#64748b', marginLeft: '6px' }}>
-                            (Curr Stock: {it.currentStock})
-                          </span>
+                    <div key={it.productId} style={{ padding: '10px', borderRadius: '12px', background: '#f8fafc', border: '1px solid #e2e8f0', minWidth: 0, boxSizing: 'border-box' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px', gap: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '7px', minWidth: 0 }}>
+                          {it.image && (
+                            <img
+                              src={cdnImage(it.image, 60)}
+                              onError={handleImageError}
+                              alt={it.name}
+                              style={{ width: '28px', height: '28px', borderRadius: '6px', objectFit: 'cover', flexShrink: 0 }}
+                            />
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 900, fontSize: '0.83rem', color: '#0f172a', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{it.name}</div>
+                            <div style={{ fontSize: '0.7rem', color: '#64748b' }}>Curr Stock: {it.currentStock}</div>
+                          </div>
                         </div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
                           <span style={{ fontWeight: 900, fontSize: '0.84rem', color: '#0f766e' }}>₹{lineTotal}</span>
                           <button
                             type="button"
@@ -652,8 +688,8 @@ export default function PurchaseStockTab({
                         </div>
                       </div>
 
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1.2fr', gap: '6px', alignItems: 'end' }}>
-                        <div>
+                      <div className="purchase-item-fields-grid">
+                        <div style={{ minWidth: 0 }}>
                           <label style={{ display: 'block', fontSize: '0.66rem', fontWeight: 800, color: '#475569' }}>+Qty Bought *</label>
                           <input
                             type="number"
@@ -661,10 +697,10 @@ export default function PurchaseStockTab({
                             step="any"
                             value={it.qty}
                             onChange={(e) => setPurchaseItems(prev => prev.map((r, i) => (i === idx ? { ...r, qty: e.target.value } : r)))}
-                            style={{ width: '100%', padding: '6px', borderRadius: '7px', border: '1.5px solid #2563eb', fontWeight: 900, fontSize: '0.82rem', boxSizing: 'border-box' }}
+                            style={{ width: '100%', minWidth: 0, padding: '6px', borderRadius: '7px', border: '1.5px solid #2563eb', fontWeight: 900, fontSize: '0.82rem', boxSizing: 'border-box' }}
                           />
                         </div>
-                        <div>
+                        <div style={{ minWidth: 0 }}>
                           <label style={{ display: 'block', fontSize: '0.66rem', fontWeight: 800, color: '#0f766e' }}>Cost Rate ₹</label>
                           <input
                             type="number"
@@ -673,10 +709,10 @@ export default function PurchaseStockTab({
                             placeholder="0"
                             value={it.purchasePrice}
                             onChange={(e) => setPurchaseItems(prev => prev.map((r, i) => (i === idx ? { ...r, purchasePrice: e.target.value } : r)))}
-                            style={{ width: '100%', padding: '6px', borderRadius: '7px', border: '1.5px solid #14b8a6', fontWeight: 800, fontSize: '0.82rem', boxSizing: 'border-box' }}
+                            style={{ width: '100%', minWidth: 0, padding: '6px', borderRadius: '7px', border: '1.5px solid #14b8a6', fontWeight: 800, fontSize: '0.82rem', boxSizing: 'border-box' }}
                           />
                         </div>
-                        <div>
+                        <div style={{ minWidth: 0 }}>
                           <label style={{ display: 'block', fontSize: '0.66rem', fontWeight: 800, color: '#16a34a' }}>Sell ₹ {margin !== null ? `(+₹${margin})` : ''}</label>
                           <input
                             type="number"
@@ -684,16 +720,16 @@ export default function PurchaseStockTab({
                             step="any"
                             value={it.sellingPrice}
                             onChange={(e) => setPurchaseItems(prev => prev.map((r, i) => (i === idx ? { ...r, sellingPrice: e.target.value } : r)))}
-                            style={{ width: '100%', padding: '6px', borderRadius: '7px', border: '1px solid #cbd5e1', fontWeight: 800, fontSize: '0.82rem', boxSizing: 'border-box' }}
+                            style={{ width: '100%', minWidth: 0, padding: '6px', borderRadius: '7px', border: '1px solid #cbd5e1', fontWeight: 800, fontSize: '0.82rem', boxSizing: 'border-box' }}
                           />
                         </div>
-                        <div>
+                        <div style={{ minWidth: 0 }}>
                           <label style={{ display: 'block', fontSize: '0.66rem', fontWeight: 800, color: '#475569' }}>Expiry (Opt.)</label>
                           <input
                             type="date"
                             value={it.expiryDate}
                             onChange={(e) => setPurchaseItems(prev => prev.map((r, i) => (i === idx ? { ...r, expiryDate: e.target.value } : r)))}
-                            style={{ width: '100%', padding: '5px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.74rem', boxSizing: 'border-box' }}
+                            style={{ width: '100%', minWidth: 0, padding: '5px', borderRadius: '7px', border: '1px solid #cbd5e1', fontSize: '0.74rem', boxSizing: 'border-box' }}
                           />
                         </div>
                       </div>
@@ -751,7 +787,7 @@ export default function PurchaseStockTab({
               </div>
 
               {paymentMode === 'CREDIT' && (
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', background: '#fffbeb', padding: '8px 10px', borderRadius: '8px', border: '1px solid #fde68a' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', background: '#fffbeb', padding: '8px 10px', borderRadius: '8px', border: '1px solid #fde68a' }}>
                   <span style={{ fontSize: '0.75rem', fontWeight: 800, color: '#92400e' }}>Paid Upfront Now (₹):</span>
                   <input
                     type="number"
@@ -1100,6 +1136,56 @@ export default function PurchaseStockTab({
           }}
         />
       )}
+
+      <style>{`
+        .purchase-workspace-grid {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr);
+          gap: 16px;
+          align-items: start;
+        }
+        .purchase-product-grid {
+          display: grid;
+          grid-template-columns: repeat(auto-fill, minmax(min(135px, 100%), 1fr));
+          gap: 8px;
+          max-height: 440px;
+          overflow-y: auto;
+        }
+        .purchase-meta-grid {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+          gap: 8px;
+          margin-bottom: 12px;
+        }
+        .purchase-meta-supplier {
+          grid-column: 1 / -1;
+        }
+        .purchase-item-fields-grid {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+          gap: 6px;
+          align-items: end;
+        }
+        @media (min-width: 600px) {
+          .purchase-meta-grid {
+            grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
+          }
+          .purchase-meta-supplier {
+            grid-column: auto;
+          }
+          .purchase-item-fields-grid {
+            grid-template-columns: minmax(0, 0.85fr) minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1.25fr);
+          }
+        }
+        @media (min-width: 900px) {
+          .purchase-workspace-grid {
+            grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+          }
+          .purchase-product-grid {
+            max-height: 520px;
+          }
+        }
+      `}</style>
     </div>
   );
 }

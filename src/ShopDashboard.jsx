@@ -1287,7 +1287,7 @@ export default function ShopDashboard({ user, onExit }) {
         </div>
       )}
 
-      <div style={{ padding: activeTab === "pos" ? '16px 20px' : '15px', maxWidth: activeTab === "pos" ? '100%' : (activeTab === "khata" || activeTab === "delivery_team") ? '1140px' : '800px', margin: '0 auto', boxSizing: 'border-box' }}>
+      <div style={{ padding: (activeTab === "pos" || activeTab === "purchases") ? '14px 16px' : '15px', maxWidth: (activeTab === "pos" || activeTab === "purchases") ? '100%' : (activeTab === "khata" || activeTab === "delivery_team") ? '1140px' : '800px', margin: '0 auto', boxSizing: 'border-box', width: '100%' }}>
         {activeTab === "delivery_team" && (
           <DeliveryTeamTab
             shopData={shopData}
