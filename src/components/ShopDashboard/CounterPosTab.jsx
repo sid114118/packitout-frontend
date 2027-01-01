@@ -37,6 +37,7 @@ import {
 } from '../../utils/posDb.js';
 import { flushPosOutbox, onPosSyncEvent } from '../../utils/posSync.js';
 import { hashPosPinLocal, getIstDateKeyClient } from '../../utils/posPin.js';
+import { resolveItemGstMeta, computeInclusiveGstSummary } from '../../utils/gstCalculator.js';
 
 const LOOSE_PRESETS = [
   { label: '🍬 Sugar (Chini)', name: 'Loose Sugar (Chini)', qnty: '1 kg', emoji: '🍬', defaultPrice: 44 },
@@ -373,6 +374,12 @@ export default function CounterPosTab({
     }
 
     const finalTotal = Math.max(0, Math.round((afterManual - coinDiscount) * 100) / 100);
+    const gstCalc = computeInclusiveGstSummary(
+      billItems,
+      finalTotal,
+      shopData?.gstBillingMode || 'NONE',
+      shopData?.gst || ''
+    );
     const totalSavings = Math.max(0, Math.round((mrpTotal - finalTotal) * 100) / 100);
     const isNewWalkin = customerPhone.replace(/\D/g, '').length === 10 && customerLookup && !customerLookup.found;
     const estimatedCoinsEarned = customerPhone.replace(/\D/g, '').length === 10
@@ -386,6 +393,7 @@ export default function CounterPosTab({
       coinDiscount: Math.round(coinDiscount * 100) / 100,
       coinsToUse,
       finalTotal,
+      gstSummary: gstCalc.gstSummary,
       totalSavings,
       totalUnits: Math.round(totalUnits * 1000) / 1000,
       estimatedCoinsEarned,
@@ -465,6 +473,15 @@ export default function CounterPosTab({
           mrp: unitMrp,
           price: unitPrice,
           costPrice: Number(invItem.purchasePrice ?? p.purchasePrice ?? 0),
+          ...resolveItemGstMeta({
+            itemGstRate: invItem.gstRate,
+            itemHsnCode: invItem.hsnCode,
+            masterGstRate: p.gstRate,
+            masterHsnCode: p.hsnCode,
+            category: p.category || '',
+            subCategory: p.subCategory || '',
+            name: p.name || '',
+          }),
           qty: stepQty,
         },
       ];
@@ -1880,6 +1897,7 @@ export default function CounterPosTab({
           discountAmount: totals.manualDisc + (canRedeemNow ? totals.coinDiscount : 0),
           savingsAmount: totals.totalSavings,
           totalAmount: totals.finalTotal,
+          gstSummary: totals.gstSummary,
           paymentMethod,
           paymentStatus: effectiveAddedKhata === 0 ? 'Paid' : (effectivePaidNow > 0 ? 'PartiallyPaid' : 'Unpaid'),
           paidAmount: effectivePaidNow,
@@ -3314,6 +3332,11 @@ export default function CounterPosTab({
               <div style={{ fontSize: '0.72rem', color: '#16a34a', fontWeight: 800 }}>
                 Total Saved: ₹{totals.totalSavings}
               </div>
+              {totals.gstSummary?.enabled && totals.gstSummary.mode === 'REGULAR' && (
+                <div style={{ fontSize: '0.68rem', color: '#475569', fontWeight: 700 }}>
+                  Incl. GST ₹{totals.gstSummary.totalGstAmount} (CGST {totals.gstSummary.cgstAmount} + SGST {totals.gstSummary.sgstAmount})
+                </div>
+              )}
               <div style={{ fontSize: '1.25rem', fontWeight: 900, color: '#0f172a' }}>
                 ₹{totals.finalTotal}
               </div>
@@ -4159,6 +4182,12 @@ export default function CounterPosTab({
                 {shopData.fullAddress && <div style={{ fontSize: '0.74rem' }}>{shopData.fullAddress}</div>}
                 <div style={{ fontSize: '0.74rem' }}>Ph: {shopData.phone}</div>
                 {shopData.gst && <div style={{ fontSize: '0.72rem' }}>GSTIN: {shopData.gst}</div>}
+                {(printingOrder.gstSummary?.mode === 'REGULAR' || (!printingOrder.gstSummary && shopData.gstBillingMode === 'REGULAR')) && (
+                  <div style={{ fontSize: '0.72rem', fontWeight: 900, marginTop: '2px' }}>*** TAX INVOICE ***</div>
+                )}
+                {(printingOrder.gstSummary?.mode === 'COMPOSITION' || (!printingOrder.gstSummary && shopData.gstBillingMode === 'COMPOSITION')) && (
+                  <div style={{ fontSize: '0.7rem', fontWeight: 900, marginTop: '2px' }}>BILL OF SUPPLY (COMPOSITION)</div>
+                )}
               </div>
 
               <div style={{ fontSize: '0.74rem', borderBottom: '1px dashed #000', paddingBottom: '6px', marginBottom: '8px' }}>
@@ -4202,6 +4231,19 @@ export default function CounterPosTab({
                   <span>GRAND TOTAL:</span>
                   <span>₹{printingOrder.totalAmount}</span>
                 </div>
+                {printingOrder.gstSummary?.enabled && printingOrder.gstSummary.mode === 'REGULAR' && (
+                  <div style={{ fontSize: '0.7rem', fontWeight: 600, marginTop: '5px', borderTop: '1px dotted #94a3b8', paddingTop: '4px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                      <span>Taxable: ₹{printingOrder.gstSummary.taxableAmount}</span>
+                      <span>CGST: ₹{printingOrder.gstSummary.cgstAmount} + SGST: ₹{printingOrder.gstSummary.sgstAmount}</span>
+                    </div>
+                    {(printingOrder.gstSummary.slabs || []).map((sl, si) => (
+                      <div key={si} style={{ fontSize: '0.66rem', color: '#334155' }}>
+                        GST {sl.rate}%: Taxbl ₹{sl.taxableAmount} | CGST ₹{sl.cgstAmount} + SGST ₹{sl.sgstAmount}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 {printingOrder.savingsAmount > 0 && (
                   <div style={{ textAlign: 'center', fontSize: '0.72rem', marginTop: '4px', fontStyle: 'italic' }}>
                     *** You Saved ₹{printingOrder.savingsAmount} on MRP! ***

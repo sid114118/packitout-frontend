@@ -484,6 +484,24 @@ export default function PosBillView({ orderId, onSetCartAndGo, onGoToShopStore }
                 <span style={{ fontSize: '1.05rem', fontWeight: 900, color: '#0f172a' }}>Grand Total</span>
                 <span style={{ fontSize: '1.35rem', fontWeight: 900, color: '#16a34a' }}>₹{bill.totalAmount}</span>
               </div>
+
+              {bill.gstSummary?.enabled && bill.gstSummary.mode === 'REGULAR' && (
+                <div style={{ marginTop: '8px', padding: '8px 10px', borderRadius: '10px', background: '#f8fafc', border: '1px solid #e2e8f0', fontSize: '0.75rem', color: '#334155' }}>
+                  <div style={{ fontWeight: 900, color: '#0f172a', marginBottom: '3px', display: 'flex', justifyContent: 'space-between' }}>
+                    <span>🧾 Tax Invoice Breakup (Included)</span>
+                    <span>Taxable: ₹{bill.gstSummary.taxableAmount}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                    <span>CGST: ₹{bill.gstSummary.cgstAmount} • SGST: ₹{bill.gstSummary.sgstAmount}</span>
+                    <strong>Total GST: ₹{bill.gstSummary.totalGstAmount}</strong>
+                  </div>
+                </div>
+              )}
+              {bill.gstSummary?.enabled && bill.gstSummary.mode === 'COMPOSITION' && (
+                <div style={{ marginTop: '6px', fontSize: '0.72rem', color: '#64748b', fontWeight: 700, textAlign: 'right' }}>
+                  Bill of Supply • Composition Taxable Person
+                </div>
+              )}
             </div>
           </div>
 

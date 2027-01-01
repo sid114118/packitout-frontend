@@ -189,6 +189,7 @@ export async function createReceiptPdfFile(order, shopData) {
   if (discountAmount > 0) estHeight += 4;
   if (savingsAmount > 0) estHeight += 5;
   if (coinsEarned > 0) estHeight += 4;
+  if (order?.gstSummary?.enabled) estHeight += 18 + (Array.isArray(order.gstSummary.slabs) ? order.gstSummary.slabs.length * 4 : 0);
   if (khata.scenario === 'FIRST_KHATA' || khata.scenario === 'REPEAT_KHATA') estHeight += 36;
   else if (khata.scenario === 'PAID_WITH_OLD_KHATA') estHeight += 18;
   if (storefrontUrl) estHeight += 8;
@@ -216,9 +217,14 @@ export async function createReceiptPdfFile(order, shopData) {
   pdf.setFont('helvetica', 'normal');
   pdf.setFontSize(7);
   pdf.setTextColor(100, 116, 139);
+  const gstMode = order?.gstSummary?.enabled ? (order.gstSummary.mode || 'REGULAR') : (shop?.gstBillingMode || 'NONE');
   const subtitle = khata.addedDue > 0
     ? 'STORE KHATA RECEIPT - PACKITOUT DIGITAL BILL'
-    : 'CASH RECEIPT - PACKITOUT DIGITAL BILL';
+    : gstMode === 'REGULAR'
+      ? 'TAX INVOICE (MRP INCLUSIVE) - PACKITOUT'
+      : gstMode === 'COMPOSITION'
+        ? 'BILL OF SUPPLY (COMPOSITION) - PACKITOUT'
+        : 'CASH RECEIPT - PACKITOUT DIGITAL BILL';
   pdf.text(subtitle, widthMm / 2, y, { align: 'center' });
   y += 5;
 
@@ -384,6 +390,36 @@ export async function createReceiptPdfFile(order, shopData) {
   pdf.setFontSize(11);
   pdf.text(`Rs.${totalAmount}`, 72, y + 6, { align: 'right' });
   y += 11.5;
+
+  // 🧾 GST TAX BREAKUP BOX (When Regular GST enabled)
+  if (order?.gstSummary?.enabled && order.gstSummary.mode === 'REGULAR') {
+    const gs = order.gstSummary;
+    const slabs = Array.isArray(gs.slabs) ? gs.slabs.filter(s => Number(s.taxableAmount) > 0 || Number(s.totalTax) > 0) : [];
+    const gstBoxH = 12 + slabs.length * 3.8;
+    pdf.setFillColor(248, 250, 252);
+    pdf.setDrawColor(203, 213, 225);
+    pdf.rect(5, y, 70, gstBoxH, 'FD');
+
+    let gy = y + 3.8;
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(6.8);
+    pdf.setTextColor(30, 41, 59);
+    pdf.text('GST BREAKUP (INCL. IN TOTAL)', 7.5, gy);
+    pdf.text(`Taxable Rs.${r2(gs.taxableAmount)}`, 72.5, gy, { align: 'right' });
+    gy += 3.8;
+
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(6.5);
+    pdf.text(`CGST: Rs.${r2(gs.cgstAmount)}   SGST: Rs.${r2(gs.sgstAmount)}`, 7.5, gy);
+    pdf.text(`Total GST: Rs.${r2(gs.totalGstAmount)}`, 72.5, gy, { align: 'right' });
+    gy += 3.8;
+
+    for (const sl of slabs) {
+      pdf.text(`@ ${sl.rate}%: Taxbl Rs.${r2(sl.taxableAmount)} | CGST ${r2(sl.cgstAmount)} + SGST ${r2(sl.sgstAmount)}`, 7.5, gy);
+      gy += 3.6;
+    }
+    y += gstBoxH + 2.5;
+  }
 
   // 📒 KHATA ACCOUNT SUMMARY BOX (All 3 Khata-related Scenarios)
   if (khata.scenario === 'FIRST_KHATA' || khata.scenario === 'REPEAT_KHATA') {

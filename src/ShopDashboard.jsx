@@ -17,6 +17,7 @@ import CombosTab from './components/ShopDashboard/CombosTab.jsx';
 import CounterPosTab from './components/ShopDashboard/CounterPosTab.jsx';
 import KhataTab from './components/ShopDashboard/KhataTab.jsx';
 import PurchaseStockTab from './components/ShopDashboard/PurchaseStockTab.jsx';
+import ReportsTab from './components/ShopDashboard/ReportsTab.jsx';
 import DeliveryTeamTab from './components/ShopDashboard/DeliveryTeamTab.jsx';
 import { cdnImage } from './utils/cloudinaryUrl.js';
 import { shopFetch, BASE_URL } from './utils/api.js';
@@ -58,6 +59,8 @@ const toSlimInventoryItem = (item) => ({
   stockCount: item?.stockCount ?? 0,
   minStockLevel: item?.minStockLevel ?? 5,
   expiryDate: item?.expiryDate || null,
+  gstRate: (item?.gstRate !== null && item?.gstRate !== undefined) ? item.gstRate : null,
+  hsnCode: item?.hsnCode || '',
   inStock: item?.inStock,
   isFeatured: item?.isFeatured,
   featuredRank: item?.featuredRank,
@@ -745,7 +748,7 @@ export default function ShopDashboard({ user, onExit }) {
     }
   };
 
-  const handleInventoryUpdate = async (productId, sellingPrice, inStock = true, isFeatured = undefined, featuredRank = undefined, productDoc = null, stockCount = undefined, purchasePrice = undefined, expiryDate = undefined, minStockLevel = undefined) => {
+  const handleInventoryUpdate = async (productId, sellingPrice, inStock = true, isFeatured = undefined, featuredRank = undefined, productDoc = null, stockCount = undefined, purchasePrice = undefined, expiryDate = undefined, minStockLevel = undefined, gstRate = undefined, hsnCode = undefined) => {
     const isStockMode = shopData?.inventoryMode === 'stock_count';
     const hasStockVal = stockCount !== undefined && stockCount !== null && stockCount !== '' && Number.isFinite(Number(stockCount));
     const parsedStock = hasStockVal ? Math.max(0, Math.round(Number(stockCount) * 1000) / 1000) : undefined;
@@ -755,6 +758,10 @@ export default function ShopDashboard({ user, onExit }) {
     const parsedExpiry = hasExpiryVal ? (expiryDate || null) : undefined;
     const hasMinStockVal = minStockLevel !== undefined && minStockLevel !== null && minStockLevel !== '';
     const parsedMinStock = hasMinStockVal ? Math.max(0, Math.round(Number(minStockLevel) || 0)) : undefined;
+    const hasGstVal = gstRate !== undefined;
+    const parsedGstRate = hasGstVal ? ((gstRate === null || gstRate === '') ? null : Number(gstRate)) : undefined;
+    const hasHsnVal = hsnCode !== undefined;
+    const parsedHsnCode = hasHsnVal ? String(hsnCode || '').trim().toUpperCase().slice(0, 12) : undefined;
     const effectiveInStock = (isStockMode && hasStockVal) ? (parsedStock > 0 ? Boolean(inStock) : false) : Boolean(inStock);
 
     // ⚡ OPTIMISTIC UI: Update existing item OR insert newly added item instantly in memory!
@@ -773,6 +780,8 @@ export default function ShopDashboard({ user, onExit }) {
             ...(hasCostVal ? { purchasePrice: parsedCost } : {}),
             ...(hasExpiryVal ? { expiryDate: parsedExpiry } : {}),
             ...(hasMinStockVal ? { minStockLevel: parsedMinStock } : {}),
+            ...(hasGstVal ? { gstRate: parsedGstRate } : {}),
+            ...(hasHsnVal ? { hsnCode: parsedHsnCode } : {}),
             ...(isFeatured !== undefined ? { isFeatured: Boolean(isFeatured) } : {}),
             ...(featuredRank !== undefined ? { featuredRank: Number(featuredRank) } : {}),
           };
@@ -789,6 +798,8 @@ export default function ShopDashboard({ user, onExit }) {
             stockCount: hasStockVal ? parsedStock : 0,
             minStockLevel: hasMinStockVal ? parsedMinStock : 5,
             expiryDate: hasExpiryVal ? parsedExpiry : null,
+            gstRate: hasGstVal ? parsedGstRate : null,
+            hsnCode: hasHsnVal ? parsedHsnCode : '',
             inStock: effectiveInStock,
             isFeatured: Boolean(isFeatured),
             featuredRank: featuredRank !== undefined ? Number(featuredRank) : 999,
@@ -805,6 +816,8 @@ export default function ShopDashboard({ user, onExit }) {
       if (hasCostVal) payload.purchasePrice = parsedCost;
       if (hasExpiryVal) payload.expiryDate = parsedExpiry;
       if (hasMinStockVal) payload.minStockLevel = parsedMinStock;
+      if (hasGstVal) payload.gstRate = parsedGstRate;
+      if (hasHsnVal) payload.hsnCode = parsedHsnCode;
       if (isFeatured !== undefined) payload.isFeatured = isFeatured;
       if (featuredRank !== undefined) payload.featuredRank = Number(featuredRank);
 
@@ -1221,6 +1234,7 @@ export default function ShopDashboard({ user, onExit }) {
         <button onClick={() => setActiveTab("parchis")} style={tabStyle(activeTab === "parchis")}>🧾 Parchis {parchiRequests.length > 0 && <span style={badgeStyle}>{parchiRequests.length}</span>}</button>
         <button onClick={() => setActiveTab("inventory")} style={tabStyle(activeTab === "inventory")}>📊 Manage Inventory</button>
         <button onClick={() => setActiveTab("purchases")} style={{ ...tabStyle(activeTab === "purchases"), backgroundColor: activeTab === "purchases" ? '#0d9488' : '#134e4a', color: '#fff', border: '1px solid #2dd4bf' }}>🚚 Purchase &amp; Suppliers</button>
+        <button onClick={() => setActiveTab("reports")} style={{ ...tabStyle(activeTab === "reports"), backgroundColor: activeTab === "reports" ? '#4f46e5' : '#312e81', color: '#fff', border: '1px solid #818cf8' }}>📈 Reports &amp; GST</button>
         {shopData?.canUseCombos !== false && (
           <button onClick={() => setActiveTab("combos")} style={{ ...tabStyle(activeTab === "combos"), backgroundColor: activeTab === "combos" ? '#d97706' : '#78350f', color: '#fff', border: '1px solid #f59e0b' }}>🎁 Combos Offers ✨</button>
         )}
@@ -1287,7 +1301,7 @@ export default function ShopDashboard({ user, onExit }) {
         </div>
       )}
 
-      <div style={{ padding: (activeTab === "pos" || activeTab === "purchases") ? '14px 16px' : '15px', maxWidth: (activeTab === "pos" || activeTab === "purchases") ? '100%' : (activeTab === "khata" || activeTab === "delivery_team") ? '1140px' : '800px', margin: '0 auto', boxSizing: 'border-box', width: '100%' }}>
+      <div style={{ padding: (activeTab === "pos" || activeTab === "purchases" || activeTab === "reports") ? '14px 16px' : '15px', maxWidth: (activeTab === "pos" || activeTab === "purchases" || activeTab === "reports") ? '100%' : (activeTab === "khata" || activeTab === "delivery_team") ? '1140px' : '800px', margin: '0 auto', boxSizing: 'border-box', width: '100%' }}>
         {activeTab === "delivery_team" && (
           <DeliveryTeamTab
             shopData={shopData}
@@ -1480,6 +1494,13 @@ export default function ShopDashboard({ user, onExit }) {
                 return { ...prev, inventory: updatedInv };
               });
             }}
+          />
+        )}
+        {activeTab === "reports" && (
+          <ReportsTab
+            shopData={shopData}
+            posMetaState={posMetaState}
+            onOpenShopProfile={() => setProfileModalOpen(true)}
           />
         )}
         {activeTab === "requests" && <RequestsTab shopData={shopData} />}

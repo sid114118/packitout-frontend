@@ -244,6 +244,8 @@ export async function savePosSnapshot(shopId, payload) {
         stockCount: adjustedStock,
         minStockLevel: Number(item.minStockLevel ?? 5),
         expiryDate: item.expiryDate || null,
+        gstRate: (item.gstRate !== null && item.gstRate !== undefined) ? Number(item.gstRate) : null,
+        hsnCode: item.hsnCode || '',
         inStock: adjustedInStock,
         isLocalBarcodeItem: Boolean(item.isLocalBarcodeItem),
       });
@@ -361,6 +363,8 @@ export async function getLocalInventory(shopId) {
       stockCount: r.stockCount,
       minStockLevel: Number(r.minStockLevel ?? 5),
       expiryDate: r.expiryDate || null,
+      gstRate: (r.gstRate !== null && r.gstRate !== undefined) ? Number(r.gstRate) : null,
+      hsnCode: r.hsnCode || '',
       inStock: r.inStock !== false,
       isLocalBarcodeItem: Boolean(r.isLocalBarcodeItem),
     }));
@@ -396,6 +400,8 @@ export async function findLocalByBarcode(shopId, rawCode) {
       stockCount: r.stockCount,
       minStockLevel: Number(r.minStockLevel ?? 5),
       expiryDate: r.expiryDate || null,
+      gstRate: (r.gstRate !== null && r.gstRate !== undefined) ? Number(r.gstRate) : null,
+      hsnCode: r.hsnCode || '',
       inStock: r.inStock !== false,
       isLocalBarcodeItem: Boolean(r.isLocalBarcodeItem),
     };

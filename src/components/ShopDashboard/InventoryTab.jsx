@@ -3,6 +3,7 @@ import Fuse from 'fuse.js';
 import { useToast, useConfirm, usePrompt } from '../../ui/DialogProvider.jsx';
 import { cdnImage } from '../../utils/cloudinaryUrl.js';
 import { shopFetch } from '../../utils/api.js';
+import { resolveItemGstMeta, GST_SLABS } from '../../utils/gstCalculator.js';
 import {
   cleanAndStemQuery,
   expandQueryTokens,
@@ -58,6 +59,9 @@ export default function InventoryTab({
   const [tempStockCount, setTempStockCount] = useState("");
   const [editingExpiryId, setEditingExpiryId] = useState(null);
   const [tempExpiryDate, setTempExpiryDate] = useState("");
+  const [editingGstId, setEditingGstId] = useState(null);
+  const [tempGstRate, setTempGstRate] = useState("");
+  const [tempHsnCode, setTempHsnCode] = useState("");
   const [isSavingInventoryMode, setIsSavingInventoryMode] = useState(false);
   const [editingMrpId, setEditingMrpId] = useState(null);
   const [tempMrp, setTempMrp] = useState("");
@@ -2698,6 +2702,86 @@ export default function InventoryTab({
                           style={{ background: 'none', border: 'none', color: '#64748b', fontSize: '0.72rem', cursor: 'pointer', fontWeight: '700', padding: 0, textDecoration: 'underline' }}
                         >
                           {item.expiryDate ? 'Edit Expiry' : '+ Expiry Date'}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Inline GST% & HSN Editor */}
+                    {editingGstId === item.product._id ? (
+                      <div style={{ display: 'flex', gap: '5px', alignItems: 'center', marginTop: '5px', flexWrap: 'wrap' }}>
+                        <select
+                          value={tempGstRate}
+                          onChange={e => setTempGstRate(e.target.value)}
+                          style={{ padding: '4px 6px', borderRadius: '6px', border: '1.5px solid #6366f1', fontSize: '0.75rem', fontWeight: 700, background: '#fff' }}
+                        >
+                          <option value="">Auto</option>
+                          {GST_SLABS.map(r => (
+                            <option key={r} value={String(r)}>{r}% GST</option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="HSN"
+                          value={tempHsnCode}
+                          onChange={e => setTempHsnCode(e.target.value.toUpperCase().slice(0, 12))}
+                          style={{ width: '70px', padding: '4px 6px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.75rem', fontWeight: 700 }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const gVal = tempGstRate === '' ? null : Number(tempGstRate);
+                            handleInventoryUpdate(item.product._id, item.sellingPrice, item.inStock, undefined, undefined, item.product, undefined, undefined, undefined, undefined, gVal, tempHsnCode.trim());
+                            setEditingGstId(null);
+                          }}
+                          style={{ padding: '4px 8px', backgroundColor: '#4f46e5', color: 'white', border: 'none', borderRadius: '6px', fontWeight: 'bold', fontSize: '0.72rem', cursor: 'pointer' }}
+                        >
+                          Save Tax
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingGstId(null)}
+                          style={{ padding: '4px 7px', backgroundColor: '#f1f5f9', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '0.72rem' }}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '7px', marginTop: '4px', flexWrap: 'wrap' }}>
+                        {(() => {
+                          const gm = resolveItemGstMeta({
+                            itemGstRate: item.gstRate,
+                            itemHsnCode: item.hsnCode,
+                            masterGstRate: item.product?.gstRate,
+                            masterHsnCode: item.product?.hsnCode,
+                            category: item.product?.category || '',
+                            subCategory: item.product?.subCategory || '',
+                            name: item.product?.name || '',
+                          });
+                          const isCustom = item.gstRate !== null && item.gstRate !== undefined;
+                          return (
+                            <span style={{
+                              fontSize: '0.7rem',
+                              fontWeight: 700,
+                              padding: '1px 6px',
+                              borderRadius: '999px',
+                              backgroundColor: isCustom ? '#eef2ff' : '#f8fafc',
+                              color: isCustom ? '#4338ca' : '#64748b',
+                              border: `1px solid ${isCustom ? '#c7d2fe' : '#e2e8f0'}`,
+                            }}>
+                              🧾 GST {gm.gstRate}%{isCustom ? '' : ' (Auto)'} {gm.hsnCode ? `• HSN ${gm.hsnCode}` : ''}
+                            </span>
+                          );
+                        })()}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingGstId(item.product._id);
+                            setTempGstRate(item.gstRate !== null && item.gstRate !== undefined ? String(item.gstRate) : '');
+                            setTempHsnCode(item.hsnCode || item.product?.hsnCode || '');
+                          }}
+                          style={{ background: 'none', border: 'none', color: '#4f46e5', fontSize: '0.7rem', cursor: 'pointer', fontWeight: '700', padding: 0, textDecoration: 'underline' }}
+                        >
+                          Edit GST/HSN
                         </button>
                       </div>
                     )}

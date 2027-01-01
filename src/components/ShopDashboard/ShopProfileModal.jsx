@@ -11,7 +11,7 @@ export default function ShopProfileModal({ open, shop, onClose, onShopUpdated })
   const toast = useToast();
   const [form, setForm] = useState({
     name: '', ownerName: '', fullAddress: '', operatingHours: '',
-    upiId: '', fssai: '', gst: '', panNumber: '', inventoryMode: 'manual',
+    upiId: '', fssai: '', gst: '', gstBillingMode: 'NONE', panNumber: '', inventoryMode: 'manual',
     deliveryActive: false, deliveryMinOrder: 0, deliveryFee: 0, deliveryMaxDistanceKm: 3, deliveryEstimatedMins: 30,
   });
   const [saving, setSaving] = useState(false);
@@ -26,6 +26,7 @@ export default function ShopProfileModal({ open, shop, onClose, onShopUpdated })
       upiId: shop.upiId || '',
       fssai: shop.fssai || '',
       gst: shop.gst || '',
+      gstBillingMode: shop.gstBillingMode || 'NONE',
       panNumber: shop.panNumber || '',
       inventoryMode: shop.inventoryMode || 'manual',
       deliveryActive: Boolean(shop.deliveryActive),
@@ -99,6 +100,18 @@ export default function ShopProfileModal({ open, shop, onClose, onShopUpdated })
 
           <Field label="FSSAI" value={form.fssai} onChange={v => setForm({ ...form, fssai: v })} />
           <Field label="GST number" value={form.gst} onChange={v => setForm({ ...form, gst: v })} />
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ fontSize: '0.78rem', color: '#475569', fontWeight: 700, marginBottom: 4 }}>GST Billing Mode (Receipts &amp; CA Reports)</div>
+            <select
+              value={form.gstBillingMode}
+              onChange={e => setForm({ ...form, gstBillingMode: e.target.value })}
+              style={{ ...inputStyle, background: 'white' }}
+            >
+              <option value="NONE">⚪ Off — Normal Kirana Receipt (No GST Breakup)</option>
+              <option value="REGULAR">🧾 Regular GST — Tax Invoice (MRP-Inclusive CGST + SGST)</option>
+              <option value="COMPOSITION">📄 Composition Scheme — Bill of Supply (0% Tax)</option>
+            </select>
+          </div>
           <Field label="PAN number" value={form.panNumber} onChange={v => setForm({ ...form, panNumber: v })} />
 
           <div style={{ marginBottom: 12 }}>
